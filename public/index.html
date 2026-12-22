@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Auto Emailer Studio</title>
+  <link rel="stylesheet" href="/public/style.css" />
+</head>
+
+<body>
+  <div class="container">
+    <header class="app-header">
+      <div>
+        <h1>Auto Emailer Studio</h1>
+        <p class="subtitle">AI-designed HTML campaigns powered by Cohere &amp; Python SMTP</p>
+      </div>
+      <div class="status-pills" id="server-status">
+        <span class="pill pill-muted">Checking API...</span>
+      </div>
+    </header>
+
+    <div id="alert-banner" class="alert hidden" role="alert"></div>
+
+    <main class="grid-layout">
+      <!-- Left Column: Inputs -->
+      <section class="panel-stack">
+        <!-- 1. Recipients -->
+        <div class="card">
+          <div class="card-header">
+            <h2>1. Recipients</h2>
+            <span class="badge" id="total-unique-badge">0 unique</span>
+          </div>
+
+          <div id="drop-zone" class="drop-zone" tabindex="0" role="button" aria-label="Upload CSV or Excel file">
+            <input type="file" id="file-input" accept=".csv,.xlsx,.xls" hidden />
+            <p class="drop-title">Drag &amp; drop a <strong>.csv</strong> or <strong>.xlsx</strong> file here</p>
+            <p class="drop-sub">or <span class="link-text">browse your computer</span> (max 5 MB)</p>
+          </div>
+
+          <div id="file-summary" class="file-summary hidden"></div>
+
+          <label class="field-label" for="manual-emails">
+            Manual Email Input <span class="hint">(comma, space, or newline separated)</span>
+          </label>
+          <textarea id="manual-emails" rows="3"
+            placeholder="alice@example.com, bob@example.com&#10;carol@example.com"></textarea>
+          <p class="helper-text" id="manual-stats">0 valid manual emails</p>
+
+          <div id="recipient-preview-wrapper" class="recipient-preview hidden">
+            <div class="preview-bar">
+              <span>Merged Recipient List (<span id="merged-count">0</span>)</span>
+              <button type="button" id="clear-recipients-btn" class="btn-text-danger">Clear all</button>
+            </div>
+            <ul id="recipient-list" class="recipient-list"></ul>
+          </div>
+
+          <p id="batch-warning" class="inline-warning hidden"></p>
+        </div>
+
+        <!-- 2. Email Content -->
+        <div class="card">
+          <div class="card-header">
+            <h2>2. Email Content</h2>
+          </div>
+
+          <label class="field-label" for="subject-input">Subject Line</label>
+          <input type="text" id="subject-input" maxlength="200"
+            placeholder="e.g., 2 Days to Go - Christian Tech Retreat 2026" />
+
+          <label class="field-label" for="content-input">
+            Email Body / Core Content
+            <span class="hint">(use {{name}} where you want personalization)</span>
+          </label>
+          <textarea id="content-input" rows="7"
+            placeholder="Dear {{name}},&#10;&#10;We are excited to welcome you to our upcoming event..."></textarea>
+        </div>
+
+        <!-- 3. Template Design Preferences -->
+        <div class="card">
+          <div class="card-header">
+            <h2>3. Design Preferences <span class="optional-tag">Optional</span></h2>
+          </div>
+
+          <div class="chip-group" id="preset-chips">
+            <button type="button" class="chip"
+              data-preset="Clean, modern minimalist white card, subtle gray background, crisp sans-serif typography, understated accent color">Minimalist</button>
+            <button type="button" class="chip"
+              data-preset="Engaging newsletter layout with a bold top masthead banner, structured section cards, clear subheadings, and a clean dark footer">Newsletter</button>
+            <button type="button" class="chip"
+              data-preset="Eye-catching promotional design with a vibrant gradient hero header, highlighted callout box, and a bold centered call-to-action button">Promotional</button>
+            <button type="button" class="chip"
+              data-preset="Formal corporate announcement with a deep navy blue header, gold accent border, classic serif-style headings, and a dignified signature block">Formal</button>
+          </div>
+
+          <label class="field-label" for="design-input">Custom Theme / Style Instructions</label>
+          <textarea id="design-input" rows="2"
+            placeholder="e.g., Corporate navy blue header, bold gold accent line, clean white background..."></textarea>
+
+          <button type="button" id="generate-btn" class="btn btn-primary btn-full">
+            <span class="spinner hidden" id="generate-spinner"></span>
+            <span id="generate-btn-text">Generate Template with Cohere AI</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- Right Column: Live Preview & Send -->
+      <section class="panel-stack sticky-column">
+        <!-- 4. Live Preview -->
+        <div class="card preview-card">
+          <div class="card-header preview-header">
+            <h2>4. Live Preview</h2>
+            <div class="preview-controls">
+              <div class="device-toggle" role="group" aria-label="Preview width">
+                <button type="button" class="toggle-btn active" data-mode="desktop">Desktop</button>
+                <button type="button" class="toggle-btn" data-mode="mobile">Mobile</button>
+              </div>
+              <button type="button" id="regenerate-btn" class="btn btn-secondary btn-sm" disabled>
+                Regenerate
+              </button>
+            </div>
+          </div>
+
+          <div class="iframe-stage" id="iframe-stage">
+            <div id="preview-empty" class="preview-empty">
+              <p>Your generated HTML email will appear here.</p>
+              <span>Enter a subject and content, then click <strong>Generate Template</strong>.</span>
+            </div>
+            <iframe id="preview-iframe" class="preview-iframe hidden" sandbox="allow-same-origin"
+              title="Email HTML Preview"></iframe>
+          </div>
+        </div>
+
+        <!-- 5. Send Controls & Summary -->
+        <div class="card">
+          <div class="card-header">
+            <h2>5. Send Campaign</h2>
+          </div>
+
+          <p class="helper-text send-meta">
+            Emails are sent in batches (recommended max <strong id="max-batch-label">50</strong> per request) to stay
+            well within Vercel serverless timeout limits.
+          </p>
+
+          <button type="button" id="send-btn" class="btn btn-success btn-full" disabled>
+            <span class="spinner hidden" id="send-spinner"></span>
+            <span id="send-btn-text">Send Emails</span>
+          </button>
+
+          <div id="send-summary" class="send-summary hidden"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Confirmation Modal -->
+  <div id="confirm-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-box">
+      <h3 id="modal-title">Confirm Email Send</h3>
+      <p id="modal-body"></p>
+      <div class="modal-actions">
+        <button type="button" id="modal-cancel-btn" class="btn btn-secondary">Cancel</button>
+        <button type="button" id="modal-confirm-btn" class="btn btn-success">Yes, Send Now</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/public/app.js"></script>
+</body>
+
+</html>
