@@ -135,6 +135,47 @@ body {
   }
 }
 
+/* Add this block at the bottom of your existing style.css */
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.pill-connected {
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(52, 211, 153, 0.34);
+  color: #a7f3d0;
+  gap: 8px;
+}
+
+.pill-connected::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #34d399;
+  box-shadow: 0 0 8px #34d399;
+}
+
+.disconnect-btn {
+  background: transparent;
+  border: none;
+  color: #a7f3d0;
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 2px;
+  opacity: 0.75;
+  transition: opacity 0.2s ease, transform 0.2s var(--spring);
+}
+
+.disconnect-btn:hover {
+  opacity: 1;
+  transform: scale(1.15);
+}
+
 .grid-overlay {
   position: absolute;
   inset: 0;
