@@ -5,157 +5,395 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Auto Emailer Studio</title>
-  <link rel="stylesheet" href="./style.css"/>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="/public/style.css" />
 </head>
 
 <body>
+  <!-- Layered 3D ambient backdrop -->
+  <div class="ambient-scene" aria-hidden="true">
+    <div class="mesh-orb orb-1"></div>
+    <div class="mesh-orb orb-2"></div>
+    <div class="mesh-orb orb-3"></div>
+    <div class="grid-overlay"></div>
+    <div class="noise-overlay"></div>
+  </div>
+
   <div class="container">
     <header class="app-header">
-      <div>
-        <h1>Auto Emailer Studio</h1>
-        <p class="subtitle">AI-designed HTML campaigns powered by Cohere &amp; Python SMTP</p>
+      <div class="brand-lockup">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"
+            stroke-linecap="round" stroke-linejoin="round">
+            <rect x="2.5" y="4.5" width="19" height="15" rx="3" />
+            <path d="M3.5 6.5L12 12.75L20.5 6.5" />
+            <path d="M16.5 14.5l2 2m0 0l2-2m-2 2V12" opacity="0.7" />
+          </svg>
+        </div>
+        <div>
+          <h1>Auto Emailer Studio</h1>
+        </div>
       </div>
-      <div class="status-pills" id="server-status">
-        <span class="pill pill-muted">Checking API...</span>
-      </div>
+      <div class="status-pills" id="server-status" aria-live="polite"></div>
     </header>
 
-    <div id="alert-banner" class="alert hidden" role="alert"></div>
+    <div id="alert-banner" class="alert" role="alert" aria-live="assertive" aria-hidden="true">
+      <div class="alert-inner">
+        <span class="alert-icon" id="alert-icon" aria-hidden="true"></span>
+        <span class="alert-message" id="alert-message"></span>
+        <button type="button" id="alert-dismiss-btn" class="alert-dismiss" aria-label="Dismiss notification">
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9"
+            stroke-linecap="round">
+            <path d="M4 4l8 8M12 4l-8 8" />
+          </svg>
+        </button>
+      </div>
+    </div>
 
     <main class="grid-layout">
-      <!-- Left Column: Inputs -->
-      <section class="panel-stack">
+      <!-- Left Column: Stacked Workflow Cards -->
+      <section class="panel-stack" aria-label="Campaign setup">
         <!-- 1. Recipients -->
-        <div class="card">
-          <div class="card-header">
-            <h2>1. Recipients</h2>
-            <span class="badge" id="total-unique-badge">0 unique</span>
-          </div>
-
-          <div id="drop-zone" class="drop-zone" tabindex="0" role="button" aria-label="Upload CSV or Excel file">
-            <input type="file" id="file-input" accept=".csv,.xlsx,.xls" hidden />
-            <p class="drop-title">Drag &amp; drop a <strong>.csv</strong> or <strong>.xlsx</strong> file here</p>
-            <p class="drop-sub">or <span class="link-text">browse your computer</span> (max 5 MB)</p>
-          </div>
-
-          <div id="file-summary" class="file-summary hidden"></div>
-
-          <label class="field-label" for="manual-emails">
-            Manual Email Input <span class="hint">(comma, space, or newline separated)</span>
-          </label>
-          <textarea id="manual-emails" rows="3"
-            placeholder="alice@example.com, bob@example.com&#10;carol@example.com"></textarea>
-          <p class="helper-text" id="manual-stats">0 valid manual emails</p>
-
-          <div id="recipient-preview-wrapper" class="recipient-preview hidden">
-            <div class="preview-bar">
-              <span>Merged Recipient List (<span id="merged-count">0</span>)</span>
-              <button type="button" id="clear-recipients-btn" class="btn-text-danger">Clear all</button>
+        <div class="card tilt-card entrance-card" style="--stagger: 0;">
+          <div class="card-glow" aria-hidden="true"></div>
+          <div class="card-inner">
+            <div class="card-header">
+              <div class="title-group">
+                <span class="step-index" aria-hidden="true">
+                  <svg viewBox="0 0 18 18" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="6.5" cy="6" r="2.5" />
+                    <path d="M2 14.5c0-2.4 2-4 4.5-4s4.5 1.6 4.5 4" />
+                    <path d="M12 6.5a2 2 0 1 1 0 3.4M13.5 11c1.5.4 2.5 1.7 2.5 3.5" opacity="0.75" />
+                  </svg>
+                </span>
+                <h2>1. Recipients</h2>
+              </div>
+              <span class="badge" id="total-unique-badge">0 unique</span>
             </div>
-            <ul id="recipient-list" class="recipient-list"></ul>
-          </div>
 
-          <p id="batch-warning" class="inline-warning hidden"></p>
+            <div id="drop-zone" class="drop-zone" tabindex="0" role="button" aria-label="Upload CSV or Excel file">
+              <input type="file" id="file-input" accept=".csv,.xlsx,.xls" hidden />
+              <div class="drop-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"
+                  stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 16V4m0 0l-4 4m4-4l4 4" />
+                  <path d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2" />
+                </svg>
+              </div>
+              <p class="drop-title">Drag &amp; drop a <strong>.csv</strong> or <strong>.xlsx</strong> file here</p>
+              <p class="drop-sub">or <span class="link-text">browse your computer</span> (max 5 MB)</p>
+            </div>
+
+            <div id="file-summary" class="collapsible file-summary" aria-hidden="true">
+              <div class="collapsible-inner">
+                <div class="collapsible-content" id="file-summary-content"></div>
+              </div>
+            </div>
+
+            <!-- Dynamic CSV / Excel Column Mapping & Preview Table -->
+            <div id="file-mapping-panel" class="collapsible file-mapping-panel" aria-hidden="true">
+              <div class="collapsible-inner">
+                <div class="collapsible-content">
+                  <div class="mapping-header">
+                    <span class="mapping-title">Column Mapping</span>
+                    <span class="mapping-meta" id="mapping-row-count">0 rows</span>
+                  </div>
+
+                  <div class="mapping-controls">
+                    <div class="select-field">
+                      <label class="select-label" for="email-column-select">
+                        <span class="col-dot col-dot-email" aria-hidden="true"></span>
+                        Email Column <span class="required-mark">Required</span>
+                      </label>
+                      <div class="select-wrapper">
+                        <select id="email-column-select" class="glass-select" aria-required="true">
+                          <option value="">Select email column...</option>
+                        </select>
+                        <svg class="select-chevron" viewBox="0 0 16 16" width="14" height="14" fill="none"
+                          stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"
+                          aria-hidden="true">
+                          <path d="M4 6l4 4 4-4" />
+                        </svg>
+                      </div>
+                    </div>
+
+                    <div class="select-field">
+                      <label class="select-label" for="name-column-select">
+                        <span class="col-dot col-dot-name" aria-hidden="true"></span>
+                        Name Column <span class="optional-inline">Optional</span>
+                      </label>
+                      <div class="select-wrapper">
+                        <select id="name-column-select" class="glass-select">
+                          <option value="">None (leave blank)</option>
+                        </select>
+                        <svg class="select-chevron" viewBox="0 0 16 16" width="14" height="14" fill="none"
+                          stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"
+                          aria-hidden="true">
+                          <path d="M4 6l4 4 4-4" />
+                        </svg>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="preview-table-wrapper" role="region" aria-label="Uploaded file preview">
+                    <table id="file-preview-table" class="file-preview-table"></table>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Paired Manual Email + Name Input -->
+            <div class="manual-section-header">
+              <label class="field-label" for="manual-email-input">
+                Manual Recipient Input
+              </label>
+              <button type="button" id="bulk-paste-toggle" class="bulk-toggle-btn" aria-expanded="false"
+                aria-controls="bulk-paste-panel">
+                Bulk paste
+              </button>
+            </div>
+
+            <div class="manual-pair-row">
+              <input type="email" id="manual-email-input" autocomplete="email"
+                placeholder="name@example.com" aria-label="Recipient email address" />
+              <input type="text" id="manual-name-input" autocomplete="name"
+                placeholder="John Doe (optional)" aria-label="Recipient name" />
+              <button type="button" id="add-manual-btn" class="btn btn-secondary btn-sm add-recipient-btn">
+                <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"
+                  stroke-linecap="round" aria-hidden="true">
+                  <path d="M8 3.2v9.6M3.2 8h9.6" />
+                </svg>
+                <span>Add Recipient</span>
+              </button>
+            </div>
+
+            <div id="bulk-paste-panel" class="collapsible bulk-paste-panel" aria-hidden="true">
+              <div class="collapsible-inner">
+                <div class="collapsible-content">
+                  <p class="bulk-hint">Paste comma, space, or newline-separated emails (or <code>Name &lt;email@domain.com&gt;</code>).</p>
+                  <textarea id="manual-emails" rows="3"
+                    placeholder="alice@example.com, bob@example.com&#10;Carol Smith &lt;carol@example.com&gt;"></textarea>
+                  <div class="bulk-actions">
+                    <button type="button" id="import-bulk-btn" class="btn btn-secondary btn-sm">Import Pasted</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <p class="helper-text" id="manual-stats">0 valid manual email(s)</p>
+
+            <div id="recipient-preview-wrapper" class="collapsible recipient-preview" aria-hidden="true">
+              <div class="collapsible-inner">
+                <div class="collapsible-content">
+                  <div class="preview-bar">
+                    <span>Merged Recipient List (<span id="merged-count">0</span>)</span>
+                    <button type="button" id="clear-recipients-btn" class="btn-text-danger">Clear all</button>
+                  </div>
+                  <ul id="recipient-list" class="recipient-list"></ul>
+                </div>
+              </div>
+            </div>
+
+            <div id="batch-warning" class="collapsible inline-warning" role="status" aria-hidden="true">
+              <div class="collapsible-inner">
+                <div class="collapsible-content" id="batch-warning-content"></div>
+              </div>
+            </div>
+          </div>
         </div>
 
         <!-- 2. Email Content -->
-        <div class="card">
-          <div class="card-header">
-            <h2>2. Email Content</h2>
+        <div class="card tilt-card entrance-card" style="--stagger: 1;">
+          <div class="card-glow" aria-hidden="true"></div>
+          <div class="card-inner">
+            <div class="card-header">
+              <div class="title-group">
+                <span class="step-index" aria-hidden="true">
+                  <svg viewBox="0 0 18 18" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="2.5" y="3" width="13" height="12" rx="2.5" />
+                    <path d="M5.5 7h7M5.5 10h7M5.5 13h4" />
+                  </svg>
+                </span>
+                <h2>2. Email Content</h2>
+              </div>
+            </div>
+
+            <label class="field-label" for="subject-input">Subject Line</label>
+            <input type="text" id="subject-input" maxlength="200"
+              placeholder="e.g., 2 Days to Go - Christian Tech Retreat 2026" />
+
+            <label class="field-label" for="content-input">
+              Email Body / Core Content
+              <span class="hint">(use <code>{{name}}</code> where you want personalization)</span>
+            </label>
+            <textarea id="content-input" rows="7"
+              placeholder="Dear {{name}},&#10;&#10;We are excited to welcome you to our upcoming event..."></textarea>
           </div>
-
-          <label class="field-label" for="subject-input">Subject Line</label>
-          <input type="text" id="subject-input" maxlength="200"
-            placeholder="e.g., 2 Days to Go - Christian Tech Retreat 2026" />
-
-          <label class="field-label" for="content-input">
-            Email Body / Core Content
-            <span class="hint">(use {{name}} where you want personalization)</span>
-          </label>
-          <textarea id="content-input" rows="7"
-            placeholder="Dear {{name}},&#10;&#10;We are excited to welcome you to our upcoming event..."></textarea>
         </div>
 
         <!-- 3. Template Design Preferences -->
-        <div class="card">
-          <div class="card-header">
-            <h2>3. Design Preferences <span class="optional-tag">Optional</span></h2>
+        <div class="card tilt-card entrance-card" style="--stagger: 2;">
+          <div class="card-glow" aria-hidden="true"></div>
+          <div class="card-inner">
+            <div class="card-header">
+              <div class="title-group">
+                <span class="step-index" aria-hidden="true">
+                  <svg viewBox="0 0 18 18" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M9 2.2l1.6 4.2 4.2 1.6-4.2 1.6L9 13.8l-1.6-4.2L3.2 8l4.2-1.6L9 2.2z" />
+                    <path d="M14.2 12.8l.6 1.5 1.5.6-1.5.6-.6 1.5-.6-1.5-1.5-.6 1.5-.6.6-1.5z" opacity="0.75" />
+                  </svg>
+                </span>
+                <h2>3. Design Preferences <span class="optional-tag">Optional</span></h2>
+              </div>
+            </div>
+
+            <div class="chip-group" id="preset-chips" role="group" aria-label="Design presets">
+              <button type="button" class="chip"
+                data-preset="Clean, modern minimalist white card, subtle gray background, crisp sans-serif typography, understated accent color">Minimalist</button>
+              <button type="button" class="chip"
+                data-preset="Engaging newsletter layout with a bold top masthead banner, structured section cards, clear subheadings, and a clean dark footer">Newsletter</button>
+              <button type="button" class="chip"
+                data-preset="Eye-catching promotional design with a vibrant gradient hero header, highlighted callout box, and a bold centered call-to-action button">Promotional</button>
+              <button type="button" class="chip"
+                data-preset="Formal corporate announcement with a deep navy blue header, gold accent border, classic serif-style headings, and a dignified signature block">Formal</button>
+            </div>
+
+            <label class="field-label" for="design-input">Custom Theme / Style Instructions</label>
+            <textarea id="design-input" rows="2"
+              placeholder="e.g., Corporate navy blue header, bold gold accent line, clean white background..."></textarea>
+
+            <button type="button" id="generate-btn" class="btn btn-primary btn-full">
+              <span class="spinner hidden" id="generate-spinner" aria-hidden="true"></span>
+              <span id="generate-btn-text">Generate Template with Cohere AI</span>
+            </button>
           </div>
-
-          <div class="chip-group" id="preset-chips">
-            <button type="button" class="chip"
-              data-preset="Clean, modern minimalist white card, subtle gray background, crisp sans-serif typography, understated accent color">Minimalist</button>
-            <button type="button" class="chip"
-              data-preset="Engaging newsletter layout with a bold top masthead banner, structured section cards, clear subheadings, and a clean dark footer">Newsletter</button>
-            <button type="button" class="chip"
-              data-preset="Eye-catching promotional design with a vibrant gradient hero header, highlighted callout box, and a bold centered call-to-action button">Promotional</button>
-            <button type="button" class="chip"
-              data-preset="Formal corporate announcement with a deep navy blue header, gold accent border, classic serif-style headings, and a dignified signature block">Formal</button>
-          </div>
-
-          <label class="field-label" for="design-input">Custom Theme / Style Instructions</label>
-          <textarea id="design-input" rows="2"
-            placeholder="e.g., Corporate navy blue header, bold gold accent line, clean white background..."></textarea>
-
-          <button type="button" id="generate-btn" class="btn btn-primary btn-full">
-            <span class="spinner hidden" id="generate-spinner"></span>
-            <span id="generate-btn-text">Generate Template with Cohere AI</span>
-          </button>
         </div>
       </section>
 
-      <!-- Right Column: Live Preview & Send -->
-      <section class="panel-stack sticky-column">
+      <!-- Right Column: Sticky Live Preview & Send -->
+      <section class="panel-stack sticky-column" aria-label="Preview and send">
         <!-- 4. Live Preview -->
-        <div class="card preview-card">
-          <div class="card-header preview-header">
-            <h2>4. Live Preview</h2>
-            <div class="preview-controls">
-              <div class="device-toggle" role="group" aria-label="Preview width">
-                <button type="button" class="toggle-btn active" data-mode="desktop">Desktop</button>
-                <button type="button" class="toggle-btn" data-mode="mobile">Mobile</button>
+        <div class="card preview-card tilt-card entrance-card" style="--stagger: 3;">
+          <div class="card-glow" aria-hidden="true"></div>
+          <div class="card-inner">
+            <div class="card-header preview-header">
+              <div class="title-group">
+                <span class="step-index" aria-hidden="true">
+                  <svg viewBox="0 0 18 18" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M1.8 9s2.7-4.8 7.2-4.8 7.2 4.8 7.2 4.8-2.7 4.8-7.2 4.8S1.8 9 1.8 9z" />
+                    <circle cx="9" cy="9" r="2.1" />
+                  </svg>
+                </span>
+                <h2>4. Live Preview</h2>
               </div>
-              <button type="button" id="regenerate-btn" class="btn btn-secondary btn-sm" disabled>
-                Regenerate
-              </button>
+              <div class="preview-controls">
+                <div class="device-toggle" role="group" aria-label="Preview width" data-active-mode="desktop">
+                  <span class="toggle-indicator" aria-hidden="true"></span>
+                  <button type="button" class="toggle-btn active" data-mode="desktop" aria-pressed="true">Desktop</button>
+                  <button type="button" class="toggle-btn" data-mode="mobile" aria-pressed="false">Mobile</button>
+                </div>
+                <button type="button" id="regenerate-btn" class="btn btn-secondary btn-sm" disabled>
+                  <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8"
+                    stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M13.5 8a5.5 5.5 0 1 1-1.3-3.55" />
+                    <path d="M13.5 2.5v3h-3" />
+                  </svg>
+                  <span>Regenerate</span>
+                </button>
+              </div>
             </div>
-          </div>
 
-          <div class="iframe-stage" id="iframe-stage">
-            <div id="preview-empty" class="preview-empty">
-              <p>Your generated HTML email will appear here.</p>
-              <span>Enter a subject and content, then click <strong>Generate Template</strong>.</span>
+            <div class="iframe-stage" id="iframe-stage">
+              <div class="device-frame" id="device-frame" data-mode="desktop">
+                <div class="device-chrome" aria-hidden="true">
+                  <div class="window-dots">
+                    <span></span><span></span><span></span>
+                  </div>
+                  <div class="device-notch"></div>
+                  <div class="device-address">
+                    <span class="address-dot"></span>
+                    <span id="preview-address-label">campaign-preview.html</span>
+                  </div>
+                  <span class="viewport-tag" id="viewport-tag">100%</span>
+                </div>
+
+                <div class="device-viewport">
+                  <div id="preview-empty" class="preview-empty">
+                    <div class="empty-illustration" aria-hidden="true">
+                      <div class="empty-sheet sheet-back"></div>
+                      <div class="empty-sheet sheet-front">
+                        <span class="skeleton-bar w-60"></span>
+                        <span class="skeleton-bar w-90"></span>
+                        <span class="skeleton-bar w-75"></span>
+                        <span class="skeleton-btn"></span>
+                      </div>
+                    </div>
+                    <p>Your generated HTML email will appear here.</p>
+                    <span>Enter a subject and content, then click <strong>Generate Template</strong>.</span>
+                  </div>
+                  <iframe id="preview-iframe" class="preview-iframe" sandbox="allow-same-origin"
+                    title="Email HTML Preview"></iframe>
+                </div>
+
+                <div class="device-home-bar" aria-hidden="true"><span></span></div>
+              </div>
             </div>
-            <iframe id="preview-iframe" class="preview-iframe hidden" sandbox="allow-same-origin"
-              title="Email HTML Preview"></iframe>
           </div>
         </div>
 
         <!-- 5. Send Controls & Summary -->
-        <div class="card">
-          <div class="card-header">
-            <h2>5. Send Campaign</h2>
+        <div class="card tilt-card entrance-card" style="--stagger: 4;">
+          <div class="card-glow" aria-hidden="true"></div>
+          <div class="card-inner">
+            <div class="card-header">
+              <div class="title-group">
+                <span class="step-index step-index-success" aria-hidden="true">
+                  <svg viewBox="0 0 18 18" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M16 2L8.5 9.5" />
+                    <path d="M16 2l-5 14-2.5-6.5L2 7l14-5z" />
+                  </svg>
+                </span>
+                <h2>5. Send Campaign</h2>
+              </div>
+            </div>
+
+            <p class="helper-text send-meta">
+              Emails are sent in batches (recommended max <strong id="max-batch-label">50</strong> per request) to stay
+              well within Vercel serverless timeout limits.
+            </p>
+
+            <button type="button" id="send-btn" class="btn btn-success btn-full" disabled>
+              <span class="spinner hidden" id="send-spinner" aria-hidden="true"></span>
+              <span id="send-btn-text">Send Emails</span>
+            </button>
+
+            <div id="send-summary" class="collapsible send-summary" aria-hidden="true">
+              <div class="collapsible-inner">
+                <div class="collapsible-content" id="send-summary-content"></div>
+              </div>
+            </div>
           </div>
-
-          <p class="helper-text send-meta">
-            Emails are sent in batches (recommended max <strong id="max-batch-label">50</strong> per request) to stay
-            well within Vercel serverless timeout limits.
-          </p>
-
-          <button type="button" id="send-btn" class="btn btn-success btn-full" disabled>
-            <span class="spinner hidden" id="send-spinner"></span>
-            <span id="send-btn-text">Send Emails</span>
-          </button>
-
-          <div id="send-summary" class="send-summary hidden"></div>
         </div>
       </section>
     </main>
   </div>
 
-  <!-- Confirmation Modal -->
-  <div id="confirm-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+  <!-- Glassmorphic Confirmation Modal -->
+  <div id="confirm-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-title"
+    aria-hidden="true">
     <div class="modal-box">
+      <div class="modal-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"
+          stroke-linecap="round" stroke-linejoin="round">
+          <path d="M22 2L11 13" />
+          <path d="M22 2l-7 20-4-9-9-4 20-7z" />
+        </svg>
+      </div>
       <h3 id="modal-title">Confirm Email Send</h3>
       <p id="modal-body"></p>
       <div class="modal-actions">
@@ -165,7 +403,7 @@
     </div>
   </div>
 
-  <script src="./app.js"></script>
+  <script src="/public/app.js"></script>
 </body>
 
 </html>
