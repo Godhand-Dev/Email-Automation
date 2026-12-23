@@ -42,6 +42,10 @@ const state = {
 // DOM References
 const el = {
   serverStatus: document.getElementById("server-status"),
+  connectGmailBtn: document.getElementById("connect-gmail-btn"),
+  connectedSenderPill: document.getElementById("connected-sender-pill"),
+  connectedEmailText: document.getElementById("connected-email-text"),
+  disconnectGmailBtn: document.getElementById("disconnect-gmail-btn"),
   alertBanner: document.getElementById("alert-banner"),
   alertIcon: document.getElementById("alert-icon"),
   alertMessage: document.getElementById("alert-message"),
@@ -378,7 +382,6 @@ function getMergedRecipients(includeSources = false) {
       });
     } else {
       const existing = byEmail.get(email);
-      // Preserve non-empty name instead of overwriting with blank
       if (!existing.name && name) existing.name = name;
       existing.sources.add("manual");
     }
@@ -510,7 +513,6 @@ function parseBulkTextEntries(rawText) {
   const added = [];
   let invalid = 0;
 
-  // First extract any "Name <email@domain.com>" segments cleanly
   const anglePattern = /([^,;\n<>]+?)\s*<\s*([^>\s]+)\s*>/g;
   const remainder = rawText.replace(anglePattern, (_, rawName, rawEmail) => {
     const email = rawEmail.trim().toLowerCase();
@@ -551,7 +553,6 @@ function addManualFromPairInputs() {
     return;
   }
 
-  // Handle multi-email paste inside the single email input seamlessly
   if (/[\s,;<]/.test(rawEmail)) {
     const { added, invalid } = parseBulkTextEntries(rawEmail);
     state.manualInvalidCount += invalid;
@@ -695,7 +696,6 @@ async function handleFileUpload(file) {
     state.parsedColumns = Array.isArray(data.columns) ? data.columns : [];
     state.parsedRows = Array.isArray(data.rows) ? data.rows : [];
 
-    // Fallback if a legacy backend returns only recipients
     if (!state.parsedColumns.length && Array.isArray(data.recipients)) {
       state.fileRecipients = data.recipients;
       el.fileSummaryContent.textContent =
@@ -707,7 +707,6 @@ async function handleFileUpload(file) {
       return;
     }
 
-    // Smart auto-detection (prefer backend hints, then frontend heuristics)
     let emailCol = data.detected_email_column || "";
     if (!emailCol || !state.parsedColumns.includes(emailCol)) {
       emailCol = detectColumn(state.parsedColumns, EMAIL_HEADER_CANDIDATES)
@@ -821,7 +820,7 @@ async function executeSendEmails() {
     }
 
     const failedClass = data.failed_count ? "summary-failed" : "summary-zero";
-    let html = `<strong>Delivery Summary</strong> (SMTP port ${escapeHtml(data.smtp_port)}): `;
+    let html = `<strong>Delivery Summary</strong> (${escapeHtml(data.smtp_port)}): `;
     html += `<span class="summary-sent">${data.sent_count} sent</span>, `;
     html += `<span class="${failedClass}">${data.failed_count} failed</span>.`;
 
@@ -849,6 +848,28 @@ async function executeSendEmails() {
   }
 }
 
+async function checkAuthStatus() {
+  try {
+    const res = await fetch("/api/auth/me");
+    const data = await res.json();
+
+    if (data.connected && data.email) {
+      el.connectGmailBtn.classList.add("hidden");
+      el.connectedEmailText.textContent = data.email;
+      el.connectedSenderPill.classList.remove("hidden");
+    } else if (data.oauth_configured) {
+      el.connectedSenderPill.classList.add("hidden");
+      el.connectGmailBtn.classList.remove("hidden");
+    } else {
+      el.connectGmailBtn.classList.add("hidden");
+      el.connectedSenderPill.classList.add("hidden");
+    }
+  } catch {
+    el.connectGmailBtn.classList.add("hidden");
+    el.connectedSenderPill.classList.add("hidden");
+  }
+}
+
 async function checkServerHealth() {
   try {
     const res = await fetch("/api/health");
@@ -860,8 +881,8 @@ async function checkServerHealth() {
     if (!data.cohere_configured) {
       warnings.push(`<span class="pill pill-warn">Missing COHERE_API_KEY</span>`);
     }
-    if (!data.smtp_configured) {
-      warnings.push(`<span class="pill pill-warn">Missing SMTP Env</span>`);
+    if (!data.smtp_configured && !data.oauth_configured) {
+      warnings.push(`<span class="pill pill-warn">Missing Sender Config</span>`);
     }
     el.serverStatus.innerHTML = warnings.join("");
   } catch {
@@ -934,6 +955,12 @@ function init3DCardTilt() {
 // Event Listeners
 el.alertDismissBtn.addEventListener("click", clearAlert);
 
+el.disconnectGmailBtn?.addEventListener("click", async () => {
+  await fetch("/api/auth/logout", { method: "POST" });
+  showAlert("Gmail disconnected. Falling back to server SMTP if configured.", "success");
+  checkAuthStatus();
+});
+
 el.dropZone.addEventListener("click", () => el.fileInput.click());
 el.dropZone.addEventListener("keydown", (e) => {
   if (e.key === "Enter" || e.key === " ") {
@@ -987,7 +1014,6 @@ el.addManualBtn.addEventListener("click", addManualFromPairInputs);
   });
 });
 
-// Automatically handle multi-email paste directly into #manual-email-input
 el.manualEmailInput.addEventListener("paste", (e) => {
   const pasted = e.clipboardData?.getData("text") || "";
   if (/[\n,;<]/.test(pasted)) {
@@ -1156,6 +1182,19 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
+// Handle OAuth callback redirect feedback
+const oauthParam = new URLSearchParams(window.location.search).get("oauth");
+if (oauthParam) {
+  if (oauthParam === "connected") {
+    showAlert("Gmail account connected! Emails will be sent from your address.", "success");
+  } else if (oauthParam === "denied") {
+    showAlert("Google sign-in was canceled.");
+  } else {
+    showAlert("Could not connect Gmail. Please try again.");
+  }
+  window.history.replaceState({}, document.title, window.location.pathname);
+}
+
 // Initialize sliding toggle indicator cleanly across load & resize
 positionToggleIndicator();
 window.addEventListener("resize", positionToggleIndicator);
@@ -1167,3 +1206,4 @@ init3DCardTilt();
 updatePreviewAddress();
 updateManualStats();
 checkServerHealth();
+checkAuthStatus();
