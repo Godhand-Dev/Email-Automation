@@ -9,8 +9,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link
     href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
-    rel="stylesheet"
-  />
+    rel="stylesheet" />
   <link rel="stylesheet" href="./style.css" />
 </head>
 
@@ -39,7 +38,20 @@
           <h1>Auto Emailer Studio</h1>
         </div>
       </div>
-      <div class="status-pills" id="server-status" aria-live="polite"></div>
+
+      <div class="header-actions">
+        <div class="status-pills" id="server-status" aria-live="polite"></div>
+        <div class="oauth-control" id="oauth-control">
+          <a href="/api/auth/google/login" id="connect-gmail-btn" class="btn btn-secondary btn-sm hidden">
+            <span>Connect Gmail</span>
+          </a>
+          <div id="connected-sender-pill" class="pill pill-connected hidden">
+            <span id="connected-email-text"></span>
+            <button type="button" id="disconnect-gmail-btn" class="disconnect-btn" title="Disconnect Gmail"
+              aria-label="Disconnect Gmail">&times;</button>
+          </div>
+        </div>
+      </div>
     </header>
 
     <div id="alert-banner" class="alert" role="alert" aria-live="assertive" aria-hidden="true">
@@ -65,7 +77,8 @@
             <div class="card-header">
               <div class="title-group">
                 <span class="step-index" aria-hidden="true">
-                  <svg viewBox="0 0 18 18" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <svg viewBox="0 0 18 18" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"
+                    stroke-linecap="round" stroke-linejoin="round">
                     <circle cx="6.5" cy="6" r="2.5" />
                     <path d="M2 14.5c0-2.4 2-4 4.5-4s4.5 1.6 4.5 4" />
                     <path d="M12 6.5a2 2 0 1 1 0 3.4M13.5 11c1.5.4 2.5 1.7 2.5 3.5" opacity="0.75" />
@@ -159,10 +172,10 @@
             </div>
 
             <div class="manual-pair-row">
-              <input type="email" id="manual-email-input" autocomplete="email"
-                placeholder="name@example.com" aria-label="Recipient email address" />
-              <input type="text" id="manual-name-input" autocomplete="name"
-                placeholder="John Doe (optional)" aria-label="Recipient name" />
+              <input type="email" id="manual-email-input" autocomplete="email" placeholder="name@example.com"
+                aria-label="Recipient email address" />
+              <input type="text" id="manual-name-input" autocomplete="name" placeholder="John Doe (optional)"
+                aria-label="Recipient name" />
               <button type="button" id="add-manual-btn" class="btn btn-secondary btn-sm add-recipient-btn">
                 <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"
                   stroke-linecap="round" aria-hidden="true">
@@ -175,7 +188,8 @@
             <div id="bulk-paste-panel" class="collapsible bulk-paste-panel" aria-hidden="true">
               <div class="collapsible-inner">
                 <div class="collapsible-content">
-                  <p class="bulk-hint">Paste comma, space, or newline-separated emails (or <code>Name &lt;email@domain.com&gt;</code>).</p>
+                  <p class="bulk-hint">Paste comma, space, or newline-separated emails (or
+                    <code>Name &lt;email@domain.com&gt;</code>).</p>
                   <textarea id="manual-emails" rows="3"
                     placeholder="alice@example.com, bob@example.com&#10;Carol Smith &lt;carol@example.com&gt;"></textarea>
                   <div class="bulk-actions">
@@ -214,7 +228,8 @@
             <div class="card-header">
               <div class="title-group">
                 <span class="step-index" aria-hidden="true">
-                  <svg viewBox="0 0 18 18" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <svg viewBox="0 0 18 18" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"
+                    stroke-linecap="round" stroke-linejoin="round">
                     <rect x="2.5" y="3" width="13" height="12" rx="2.5" />
                     <path d="M5.5 7h7M5.5 10h7M5.5 13h4" />
                   </svg>
@@ -243,7 +258,8 @@
             <div class="card-header">
               <div class="title-group">
                 <span class="step-index" aria-hidden="true">
-                  <svg viewBox="0 0 18 18" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <svg viewBox="0 0 18 18" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"
+                    stroke-linecap="round" stroke-linejoin="round">
                     <path d="M9 2.2l1.6 4.2 4.2 1.6-4.2 1.6L9 13.8l-1.6-4.2L3.2 8l4.2-1.6L9 2.2z" />
                     <path d="M14.2 12.8l.6 1.5 1.5.6-1.5.6-.6 1.5-.6-1.5-1.5-.6 1.5-.6.6-1.5z" opacity="0.75" />
                   </svg>
@@ -284,7 +300,8 @@
             <div class="card-header preview-header">
               <div class="title-group">
                 <span class="step-index" aria-hidden="true">
-                  <svg viewBox="0 0 18 18" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <svg viewBox="0 0 18 18" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"
+                    stroke-linecap="round" stroke-linejoin="round">
                     <path d="M1.8 9s2.7-4.8 7.2-4.8 7.2 4.8 7.2 4.8-2.7 4.8-7.2 4.8S1.8 9 1.8 9z" />
                     <circle cx="9" cy="9" r="2.1" />
                   </svg>
@@ -294,7 +311,8 @@
               <div class="preview-controls">
                 <div class="device-toggle" role="group" aria-label="Preview width" data-active-mode="desktop">
                   <span class="toggle-indicator" aria-hidden="true"></span>
-                  <button type="button" class="toggle-btn active" data-mode="desktop" aria-pressed="true">Desktop</button>
+                  <button type="button" class="toggle-btn active" data-mode="desktop"
+                    aria-pressed="true">Desktop</button>
                   <button type="button" class="toggle-btn" data-mode="mobile" aria-pressed="false">Mobile</button>
                 </div>
                 <button type="button" id="regenerate-btn" class="btn btn-secondary btn-sm" disabled>
@@ -353,7 +371,8 @@
             <div class="card-header">
               <div class="title-group">
                 <span class="step-index step-index-success" aria-hidden="true">
-                  <svg viewBox="0 0 18 18" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <svg viewBox="0 0 18 18" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"
+                    stroke-linecap="round" stroke-linejoin="round">
                     <path d="M16 2L8.5 9.5" />
                     <path d="M16 2l-5 14-2.5-6.5L2 7l14-5z" />
                   </svg>
