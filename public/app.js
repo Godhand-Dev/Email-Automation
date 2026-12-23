@@ -1,20 +1,67 @@
 const EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
+const EMAIL_HEADER_CANDIDATES = [
+  "email",
+  "e-mail",
+  "email address",
+  "mail",
+  "recipient",
+  "recipient email",
+  "work email",
+  "user email",
+];
+const NAME_HEADER_CANDIDATES = [
+  "name",
+  "full name",
+  "fullname",
+  "first name",
+  "firstname",
+  "recipient name",
+  "contact name",
+  "display name",
+];
+const MAX_PREVIEW_ROWS = 8;
+
+const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+const supportsFinePointer = window.matchMedia("(hover: hover) and (pointer: fine)");
 
 const state = {
-  fileRecipients: [],   // [{ email, name, fields }]
-  manualEmails: [],     // string[]
+  fileName: "",
+  parsedColumns: [],      // string[]
+  parsedRows: [],         // Array<Record<string, string>>
+  selectedEmailCol: "",
+  selectedNameCol: "",
+  fileRecipients: [],     // [{ email, name, fields }]
+  manualEmails: [],       // [{ email, name }]
+  manualInvalidCount: 0,
+  editingEmail: null,     // string | null
   generatedHtml: "",
   maxPerRequest: 50,
+  lastTriggerEl: null,
 };
 
 // DOM References
 const el = {
   serverStatus: document.getElementById("server-status"),
   alertBanner: document.getElementById("alert-banner"),
+  alertIcon: document.getElementById("alert-icon"),
+  alertMessage: document.getElementById("alert-message"),
+  alertDismissBtn: document.getElementById("alert-dismiss-btn"),
   dropZone: document.getElementById("drop-zone"),
   fileInput: document.getElementById("file-input"),
   fileSummary: document.getElementById("file-summary"),
+  fileSummaryContent: document.getElementById("file-summary-content"),
+  fileMappingPanel: document.getElementById("file-mapping-panel"),
+  mappingRowCount: document.getElementById("mapping-row-count"),
+  emailColumnSelect: document.getElementById("email-column-select"),
+  nameColumnSelect: document.getElementById("name-column-select"),
+  filePreviewTable: document.getElementById("file-preview-table"),
+  bulkPasteToggle: document.getElementById("bulk-paste-toggle"),
+  bulkPastePanel: document.getElementById("bulk-paste-panel"),
+  manualEmailInput: document.getElementById("manual-email-input"),
+  manualNameInput: document.getElementById("manual-name-input"),
+  addManualBtn: document.getElementById("add-manual-btn"),
   manualEmails: document.getElementById("manual-emails"),
+  importBulkBtn: document.getElementById("import-bulk-btn"),
   manualStats: document.getElementById("manual-stats"),
   totalUniqueBadge: document.getElementById("total-unique-badge"),
   recipientPreviewWrapper: document.getElementById("recipient-preview-wrapper"),
@@ -22,6 +69,7 @@ const el = {
   recipientList: document.getElementById("recipient-list"),
   clearRecipientsBtn: document.getElementById("clear-recipients-btn"),
   batchWarning: document.getElementById("batch-warning"),
+  batchWarningContent: document.getElementById("batch-warning-content"),
   maxBatchLabel: document.getElementById("max-batch-label"),
   subjectInput: document.getElementById("subject-input"),
   contentInput: document.getElementById("content-input"),
@@ -31,50 +79,337 @@ const el = {
   generateSpinner: document.getElementById("generate-spinner"),
   generateBtnText: document.getElementById("generate-btn-text"),
   regenerateBtn: document.getElementById("regenerate-btn"),
+  deviceToggle: document.querySelector(".device-toggle"),
+  toggleIndicator: document.querySelector(".toggle-indicator"),
+  toggleBtns: document.querySelectorAll(".device-toggle .toggle-btn"),
+  deviceFrame: document.getElementById("device-frame"),
+  previewAddressLabel: document.getElementById("preview-address-label"),
+  viewportTag: document.getElementById("viewport-tag"),
   previewEmpty: document.getElementById("preview-empty"),
   previewIframe: document.getElementById("preview-iframe"),
-  toggleBtns: document.querySelectorAll(".device-toggle .toggle-btn"),
   sendBtn: document.getElementById("send-btn"),
   sendSpinner: document.getElementById("send-spinner"),
   sendBtnText: document.getElementById("send-btn-text"),
   sendSummary: document.getElementById("send-summary"),
+  sendSummaryContent: document.getElementById("send-summary-content"),
   confirmModal: document.getElementById("confirm-modal"),
   modalBody: document.getElementById("modal-body"),
   modalCancelBtn: document.getElementById("modal-cancel-btn"),
   modalConfirmBtn: document.getElementById("modal-confirm-btn"),
+  tiltCards: document.querySelectorAll(".tilt-card"),
 };
 
+const ALERT_ICONS = {
+  error: `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="8" cy="8" r="6.2"/><path d="M8 5v3.4M8 11.1v.1"/></svg>`,
+  success: `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.2 8.4l3 3 6.6-6.8"/></svg>`,
+};
+
+const ROW_ICONS = {
+  edit: `<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M11.3 2.5l2.2 2.2L5.2 13l-2.8.6.6-2.8 8.3-8.3z"/></svg>`,
+  save: `<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M3.2 8.4l3 3 6.6-6.8"/></svg>`,
+  cancel: `<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>`,
+};
+
+function setCollapsible(wrapper, open) {
+  wrapper.classList.toggle("is-open", open);
+  wrapper.setAttribute("aria-hidden", String(!open));
+}
+
 function showAlert(message, type = "error") {
-  el.alertBanner.textContent = message;
-  el.alertBanner.className = `alert alert-${type}`;
+  el.alertMessage.textContent = message;
+  el.alertIcon.innerHTML = ALERT_ICONS[type] || ALERT_ICONS.error;
+  el.alertBanner.classList.remove("alert-error", "alert-success");
+  el.alertBanner.classList.add(`alert-${type}`, "is-open");
+  el.alertBanner.setAttribute("aria-hidden", "false");
 }
 
 function clearAlert() {
-  el.alertBanner.className = "alert hidden";
-  el.alertBanner.textContent = "";
+  el.alertBanner.classList.remove("is-open");
+  el.alertBanner.setAttribute("aria-hidden", "true");
 }
 
-function getMergedRecipients() {
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function updatePreviewAddress() {
+  const subject = el.subjectInput.value.trim();
+  el.previewAddressLabel.textContent = subject
+    ? subject.slice(0, 38) + (subject.length > 38 ? "…" : "")
+    : "campaign-preview.html";
+}
+
+function positionToggleIndicator() {
+  const activeBtn = el.deviceToggle?.querySelector(".toggle-btn.active");
+  if (!activeBtn || !el.toggleIndicator) return;
+  const x = activeBtn.offsetLeft - 3;
+  el.toggleIndicator.style.width = `${activeBtn.offsetWidth}px`;
+  el.toggleIndicator.style.transform = `translate3d(${x}px, 0, 0)`;
+}
+
+function openModal() {
+  state.lastTriggerEl = document.activeElement;
+  const count = getMergedRecipients().length;
+  const subject = el.subjectInput.value.trim();
+  el.modalBody.textContent = `You are about to send "${subject}" to ${count} unique recipient(s). Continue?`;
+  el.confirmModal.classList.add("is-open");
+  el.confirmModal.setAttribute("aria-hidden", "false");
+  requestAnimationFrame(() => el.modalConfirmBtn.focus({ preventScroll: true }));
+}
+
+function closeModal() {
+  el.confirmModal.classList.remove("is-open");
+  el.confirmModal.setAttribute("aria-hidden", "true");
+  if (state.lastTriggerEl && typeof state.lastTriggerEl.focus === "function") {
+    state.lastTriggerEl.focus({ preventScroll: true });
+    state.lastTriggerEl = null;
+  }
+}
+
+/* =========================================================
+   Smart Column Auto-Detection & Dynamic File Mapping
+   ========================================================= */
+function detectColumn(columns, candidates, exclude = "") {
+  for (const col of columns) {
+    if (col === exclude) continue;
+    if (candidates.includes(col.trim().toLowerCase())) return col;
+  }
+  for (const col of columns) {
+    if (col === exclude) continue;
+    const lower = col.trim().toLowerCase();
+    if (candidates.some((c) => lower.includes(c))) return col;
+  }
+  return "";
+}
+
+function detectEmailColumnBySample(columns, rows) {
+  let bestCol = "";
+  let bestHits = 0;
+  const sample = rows.slice(0, 20);
+  for (const col of columns) {
+    let hits = 0;
+    for (const row of sample) {
+      if (EMAIL_REGEX.test(String(row?.[col] || "").trim())) hits++;
+    }
+    if (hits > bestHits) {
+      bestHits = hits;
+      bestCol = col;
+    }
+  }
+  return bestHits > 0 ? bestCol : "";
+}
+
+function populateMappingDropdowns() {
+  const emailOptions = [`<option value="">Select email column...</option>`]
+    .concat(
+      state.parsedColumns.map(
+        (col) => `<option value="${escapeHtml(col)}">${escapeHtml(col)}</option>`
+      )
+    )
+    .join("");
+  el.emailColumnSelect.innerHTML = emailOptions;
+  el.emailColumnSelect.value = state.selectedEmailCol;
+
+  const nameOptions = [`<option value="">None (leave blank)</option>`]
+    .concat(
+      state.parsedColumns.map(
+        (col) => `<option value="${escapeHtml(col)}">${escapeHtml(col)}</option>`
+      )
+    )
+    .join("");
+  el.nameColumnSelect.innerHTML = nameOptions;
+  el.nameColumnSelect.value = state.selectedNameCol;
+}
+
+function renderFilePreviewTable() {
+  if (!state.parsedColumns.length) {
+    el.filePreviewTable.innerHTML = "";
+    return;
+  }
+
+  const totalRows = state.parsedRows.length;
+  const sampleRows = state.parsedRows.slice(0, MAX_PREVIEW_ROWS);
+  el.mappingRowCount.textContent =
+    totalRows > MAX_PREVIEW_ROWS
+      ? `Showing ${MAX_PREVIEW_ROWS} of ${totalRows} rows`
+      : `${totalRows} row${totalRows === 1 ? "" : "s"}`;
+
+  const headCells = [`<th class="row-num-col">#</th>`]
+    .concat(
+      state.parsedColumns.map((col) => {
+        const isEmail = col === state.selectedEmailCol;
+        const isName = col === state.selectedNameCol && col !== state.selectedEmailCol;
+        const cls = isEmail ? "col-email" : isName ? "col-name" : "";
+        const badge = isEmail
+          ? `<span class="th-badge th-badge-email">Email</span>`
+          : isName
+          ? `<span class="th-badge th-badge-name">Name</span>`
+          : "";
+        return `<th class="${cls}"><span class="th-inner">${escapeHtml(col)}${badge}</span></th>`;
+      })
+    )
+    .join("");
+
+  const bodyRows = sampleRows.length
+    ? sampleRows
+        .map((row, idx) => {
+          const cells = [`<td class="row-num-col">${idx + 1}</td>`]
+            .concat(
+              state.parsedColumns.map((col) => {
+                const rawVal = String(row?.[col] ?? "").trim();
+                const isEmail = col === state.selectedEmailCol;
+                const isName = col === state.selectedNameCol && col !== state.selectedEmailCol;
+                const invalidEmail = isEmail && rawVal && !EMAIL_REGEX.test(rawVal);
+                const cls = [
+                  isEmail ? "col-email" : "",
+                  isName ? "col-name" : "",
+                  invalidEmail ? "cell-invalid" : "",
+                ]
+                  .filter(Boolean)
+                  .join(" ");
+                return `<td class="${cls}" title="${escapeHtml(rawVal)}">${rawVal ? escapeHtml(rawVal) : `<span style="opacity:0.35">—</span>`}</td>`;
+              })
+            )
+            .join("");
+          return `<tr>${cells}</tr>`;
+        })
+        .join("")
+    : `<tr><td colspan="${state.parsedColumns.length + 1}" style="text-align:center;color:#64748b;padding:14px;">No data rows found in file.</td></tr>`;
+
+  el.filePreviewTable.innerHTML = `<thead><tr>${headCells}</tr></thead><tbody>${bodyRows}</tbody>`;
+}
+
+function extractRecipientsFromMapping() {
+  const emailCol = state.selectedEmailCol;
+  const nameCol = state.selectedNameCol && state.selectedNameCol !== emailCol
+    ? state.selectedNameCol
+    : "";
+
+  if (!emailCol) {
+    state.fileRecipients = [];
+    el.fileSummary.classList.add("is-warn");
+    el.fileSummaryContent.textContent =
+      `${state.fileName}: Please select an Email Column below to extract recipients.`;
+    setCollapsible(el.fileSummary, true);
+    renderFilePreviewTable();
+    renderRecipients();
+    return;
+  }
+
+  const mergeFields = state.parsedColumns.filter((c) => c !== emailCol && c !== nameCol);
   const seen = new Set();
-  const merged = [];
+  const extracted = [];
+  let invalidCount = 0;
+
+  for (const row of state.parsedRows) {
+    const email = String(row?.[emailCol] ?? "").trim().toLowerCase();
+    const name = nameCol ? String(row?.[nameCol] ?? "").trim() : "";
+
+    if (!email || !EMAIL_REGEX.test(email)) {
+      invalidCount++;
+      continue;
+    }
+    if (seen.has(email)) continue;
+    seen.add(email);
+
+    const fields = {};
+    for (const key of mergeFields) {
+      const val = String(row?.[key] ?? "").trim();
+      if (val) fields[key] = val;
+    }
+
+    extracted.push({ email, name, fields });
+  }
+
+  state.fileRecipients = extracted;
+  el.fileSummary.classList.toggle("is-warn", extracted.length === 0);
+  el.fileSummaryContent.textContent =
+    `${state.fileName}: ${extracted.length} valid email(s) extracted` +
+    (invalidCount > 0 ? `, ${invalidCount} invalid skipped` : "") +
+    (nameCol ? ` (name: ${nameCol})` : " (name: none)") +
+    (mergeFields.length ? ` • merge fields: ${mergeFields.join(", ")}` : "") +
+    ".";
+  setCollapsible(el.fileSummary, true);
+
+  renderFilePreviewTable();
+  renderRecipients();
+}
+
+/* =========================================================
+   Merged Recipients, Deduplication & Inline Editing
+   ========================================================= */
+function getMergedRecipients(includeSources = false) {
+  const byEmail = new Map();
 
   for (const r of state.fileRecipients) {
     const email = (r.email || "").trim().toLowerCase();
-    if (EMAIL_REGEX.test(email) && !seen.has(email)) {
-      seen.add(email);
-      merged.push({ email, name: r.name || "", fields: r.fields || {} });
+    const name = (r.name || "").trim();
+    if (!EMAIL_REGEX.test(email)) continue;
+
+    if (!byEmail.has(email)) {
+      byEmail.set(email, {
+        email,
+        name,
+        fields: r.fields || {},
+        sources: new Set(["file"]),
+      });
+    } else {
+      const existing = byEmail.get(email);
+      if (!existing.name && name) existing.name = name;
+      existing.fields = { ...existing.fields, ...(r.fields || {}) };
     }
   }
 
-  for (const raw of state.manualEmails) {
-    const email = raw.trim().toLowerCase();
-    if (EMAIL_REGEX.test(email) && !seen.has(email)) {
-      seen.add(email);
-      merged.push({ email, name: "", fields: {} });
+  for (const m of state.manualEmails) {
+    const email = (m.email || "").trim().toLowerCase();
+    const name = (m.name || "").trim();
+    if (!EMAIL_REGEX.test(email)) continue;
+
+    if (!byEmail.has(email)) {
+      byEmail.set(email, {
+        email,
+        name,
+        fields: {},
+        sources: new Set(["manual"]),
+      });
+    } else {
+      const existing = byEmail.get(email);
+      // Preserve non-empty name instead of overwriting with blank
+      if (!existing.name && name) existing.name = name;
+      existing.sources.add("manual");
     }
   }
 
-  return merged;
+  const result = [];
+  for (const item of byEmail.values()) {
+    if (includeSources) {
+      result.push({
+        email: item.email,
+        name: item.name,
+        fields: item.fields,
+        source: item.sources.has("file") ? "file" : "manual",
+      });
+    } else {
+      result.push({
+        email: item.email,
+        name: item.name,
+        fields: item.fields,
+      });
+    }
+  }
+  return result;
+}
+
+function updateManualStats() {
+  const validCount = state.manualEmails.length;
+  el.manualStats.textContent =
+    state.manualInvalidCount > 0
+      ? `${validCount} valid manual email(s), ${state.manualInvalidCount} invalid ignored`
+      : `${validCount} valid manual email(s)`;
 }
 
 function updateSendButtonState() {
@@ -88,68 +423,240 @@ function updateSendButtonState() {
 }
 
 function renderRecipients() {
-  const merged = getMergedRecipients();
-  el.totalUniqueBadge.textContent = `${merged.length} unique`;
+  const merged = getMergedRecipients(true);
+  const prevText = el.totalUniqueBadge.textContent;
+  const nextText = `${merged.length} unique`;
+  el.totalUniqueBadge.textContent = nextText;
+
+  if (prevText !== nextText && !prefersReducedMotion.matches) {
+    el.totalUniqueBadge.classList.remove("pulse");
+    void el.totalUniqueBadge.offsetWidth;
+    el.totalUniqueBadge.classList.add("pulse");
+  }
+
   el.mergedCount.textContent = merged.length;
 
   if (merged.length === 0) {
-    el.recipientPreviewWrapper.classList.add("hidden");
+    state.editingEmail = null;
+    setCollapsible(el.recipientPreviewWrapper, false);
   } else {
-    el.recipientPreviewWrapper.classList.remove("hidden");
     el.recipientList.innerHTML = merged
-      .map(
-        (r) => `
-        <li>
-          <span>${r.name ? `<strong>${escapeHtml(r.name)}</strong> &lt;${escapeHtml(r.email)}&gt;` : escapeHtml(r.email)}</span>
-          <button type="button" class="remove-item-btn" data-email="${escapeHtml(r.email)}" title="Remove">&times;</button>
-        </li>`
-      )
+      .map((r) => {
+        if (state.editingEmail === r.email) {
+          return `
+            <li class="is-editing" data-original-email="${escapeHtml(r.email)}">
+              <div class="inline-edit-fields">
+                <input type="text" class="inline-edit-name" value="${escapeHtml(r.name)}" placeholder="Name (optional)" aria-label="Edit name" />
+                <input type="email" class="inline-edit-email" value="${escapeHtml(r.email)}" placeholder="name@example.com" aria-label="Edit email" />
+              </div>
+              <div class="recipient-actions">
+                <button type="button" class="save-item-btn" data-email="${escapeHtml(r.email)}" title="Save" aria-label="Save changes">${ROW_ICONS.save}</button>
+                <button type="button" class="cancel-edit-btn" title="Cancel" aria-label="Cancel editing">${ROW_ICONS.cancel}</button>
+              </div>
+            </li>`;
+        }
+
+        const display = r.name
+          ? `<strong>${escapeHtml(r.name)}</strong> &lt;${escapeHtml(r.email)}&gt;`
+          : escapeHtml(r.email);
+        const sourceClass = r.source === "file" ? "source-file" : "source-manual";
+        const sourceLabel = r.source === "file" ? "File" : "Manual";
+
+        return `
+          <li>
+            <span class="recipient-info" title="${escapeHtml(r.name ? `${r.name} <${r.email}>` : r.email)}">${display}</span>
+            <div class="recipient-actions">
+              <span class="source-pill ${sourceClass}">${sourceLabel}</span>
+              <button type="button" class="edit-item-btn" data-email="${escapeHtml(r.email)}" title="Edit" aria-label="Edit ${escapeHtml(r.email)}">${ROW_ICONS.edit}</button>
+              <button type="button" class="remove-item-btn" data-email="${escapeHtml(r.email)}" title="Remove" aria-label="Remove ${escapeHtml(r.email)}">&times;</button>
+            </div>
+          </li>`;
+      })
       .join("");
+    setCollapsible(el.recipientPreviewWrapper, true);
   }
 
   if (merged.length > state.maxPerRequest) {
-    el.batchWarning.textContent =
+    el.batchWarningContent.textContent =
       `You have ${merged.length} recipients, exceeding the ${state.maxPerRequest}-per-request batch limit. ` +
       `Remove extras or split into smaller batches to avoid Vercel serverless timeouts.`;
-    el.batchWarning.classList.remove("hidden");
+    setCollapsible(el.batchWarning, true);
   } else {
-    el.batchWarning.classList.add("hidden");
+    setCollapsible(el.batchWarning, false);
   }
 
+  updateManualStats();
   updateSendButtonState();
 }
 
-function escapeHtml(str) {
-  return String(str)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+/* =========================================================
+   Manual Email + Name Entry & Bulk Paste Helpers
+   ========================================================= */
+function upsertManualRecipient(email, name) {
+  const cleanEmail = (email || "").trim().toLowerCase();
+  const cleanName = (name || "").trim();
+  if (!EMAIL_REGEX.test(cleanEmail)) return false;
+
+  const existing = state.manualEmails.find((m) => m.email === cleanEmail);
+  if (existing) {
+    if (cleanName) existing.name = cleanName;
+  } else {
+    state.manualEmails.push({ email: cleanEmail, name: cleanName });
+  }
+  return true;
 }
 
-function parseManualInput() {
-  const raw = el.manualEmails.value;
-  const tokens = raw.split(/[\s,;]+/).map((t) => t.trim()).filter(Boolean);
-  const valid = [];
-  let invalidCount = 0;
+function parseBulkTextEntries(rawText) {
+  const added = [];
+  let invalid = 0;
+
+  // First extract any "Name <email@domain.com>" segments cleanly
+  const anglePattern = /([^,;\n<>]+?)\s*<\s*([^>\s]+)\s*>/g;
+  const remainder = rawText.replace(anglePattern, (_, rawName, rawEmail) => {
+    const email = rawEmail.trim().toLowerCase();
+    const name = rawName.trim().replace(/^["']|["']$/g, "");
+    if (EMAIL_REGEX.test(email)) {
+      added.push({ email, name });
+    } else {
+      invalid++;
+    }
+    return " ";
+  });
+
+  const tokens = remainder
+    .split(/[\s,;]+/)
+    .map((t) => t.trim())
+    .filter(Boolean);
 
   for (const token of tokens) {
-    if (EMAIL_REGEX.test(token)) {
-      valid.push(token.toLowerCase());
+    const email = token.toLowerCase();
+    if (EMAIL_REGEX.test(email)) {
+      added.push({ email, name: "" });
     } else {
-      invalidCount++;
+      invalid++;
     }
   }
 
-  state.manualEmails = valid;
-  el.manualStats.textContent =
-    invalidCount > 0
-      ? `${valid.length} valid manual email(s), ${invalidCount} invalid ignored`
-      : `${valid.length} valid manual email(s)`;
+  return { added, invalid };
+}
 
+function addManualFromPairInputs() {
+  clearAlert();
+  const rawEmail = el.manualEmailInput.value.trim();
+  const rawName = el.manualNameInput.value.trim();
+
+  if (!rawEmail) {
+    showAlert("Please enter an email address before adding a recipient.");
+    el.manualEmailInput.focus();
+    return;
+  }
+
+  // Handle multi-email paste inside the single email input seamlessly
+  if (/[\s,;<]/.test(rawEmail)) {
+    const { added, invalid } = parseBulkTextEntries(rawEmail);
+    state.manualInvalidCount += invalid;
+
+    if (added.length === 0) {
+      updateManualStats();
+      showAlert("No valid email addresses found in what you entered.");
+      el.manualEmailInput.focus();
+      return;
+    }
+
+    for (const item of added) {
+      const nameToUse = added.length === 1 && !item.name ? rawName : item.name;
+      upsertManualRecipient(item.email, nameToUse);
+    }
+
+    el.manualEmailInput.value = "";
+    el.manualNameInput.value = "";
+    renderRecipients();
+    el.manualEmailInput.focus();
+    return;
+  }
+
+  if (!EMAIL_REGEX.test(rawEmail)) {
+    state.manualInvalidCount++;
+    updateManualStats();
+    showAlert(`"${rawEmail}" is not a valid email address.`);
+    el.manualEmailInput.focus();
+    return;
+  }
+
+  upsertManualRecipient(rawEmail, rawName);
+  el.manualEmailInput.value = "";
+  el.manualNameInput.value = "";
+  renderRecipients();
+  el.manualEmailInput.focus();
+}
+
+function importBulkManualEmails() {
+  clearAlert();
+  const raw = el.manualEmails.value;
+  if (!raw.trim()) {
+    showAlert("Paste one or more email addresses to import.");
+    el.manualEmails.focus();
+    return;
+  }
+
+  const { added, invalid } = parseBulkTextEntries(raw);
+  state.manualInvalidCount += invalid;
+
+  if (added.length === 0) {
+    updateManualStats();
+    showAlert("No valid email addresses were found in the pasted text.");
+    return;
+  }
+
+  for (const item of added) {
+    upsertManualRecipient(item.email, item.name);
+  }
+
+  el.manualEmails.value = "";
   renderRecipients();
 }
 
+function saveInlineEdit(li) {
+  const originalEmail = li.dataset.originalEmail;
+  const nameInput = li.querySelector(".inline-edit-name");
+  const emailInput = li.querySelector(".inline-edit-email");
+  const newName = nameInput.value.trim();
+  const newEmail = emailInput.value.trim().toLowerCase();
+
+  if (!EMAIL_REGEX.test(newEmail)) {
+    showAlert(`"${emailInput.value.trim()}" is not a valid email address.`);
+    emailInput.focus();
+    return;
+  }
+
+  clearAlert();
+
+  let updated = false;
+  for (const r of state.fileRecipients) {
+    if ((r.email || "").toLowerCase() === originalEmail) {
+      r.email = newEmail;
+      r.name = newName;
+      updated = true;
+    }
+  }
+  for (const m of state.manualEmails) {
+    if ((m.email || "").toLowerCase() === originalEmail) {
+      m.email = newEmail;
+      m.name = newName;
+      updated = true;
+    }
+  }
+  if (!updated) {
+    upsertManualRecipient(newEmail, newName);
+  }
+
+  state.editingEmail = null;
+  renderRecipients();
+}
+
+/* =========================================================
+   Backend API Actions
+   ========================================================= */
 async function handleFileUpload(file) {
   if (!file) return;
   clearAlert();
@@ -160,11 +667,18 @@ async function handleFileUpload(file) {
     return;
   }
 
+  if (file.size > 5 * 1024 * 1024) {
+    showAlert("File too large. Maximum size is 5 MB.");
+    return;
+  }
+
   const formData = new FormData();
   formData.append("file", file);
 
-  el.fileSummary.classList.remove("hidden");
-  el.fileSummary.textContent = `Parsing ${file.name}...`;
+  el.fileSummary.classList.remove("is-warn");
+  el.fileSummaryContent.textContent = `Parsing ${file.name}...`;
+  setCollapsible(el.fileSummary, true);
+  setCollapsible(el.fileMappingPanel, false);
 
   try {
     const res = await fetch("/api/parse-recipients", {
@@ -177,17 +691,49 @@ async function handleFileUpload(file) {
       throw new Error(data.detail || "Failed to parse recipient file.");
     }
 
-    state.fileRecipients = data.recipients || [];
-    el.fileSummary.textContent =
-      `${file.name}: ${data.valid_count} valid email(s) extracted` +
-      (data.invalid_count > 0 ? `, ${data.invalid_count} invalid skipped` : "") +
-      (data.merge_fields?.length ? ` (merge fields: ${data.merge_fields.join(", ")})` : "") +
-      ".";
+    state.fileName = file.name;
+    state.parsedColumns = Array.isArray(data.columns) ? data.columns : [];
+    state.parsedRows = Array.isArray(data.rows) ? data.rows : [];
 
-    renderRecipients();
+    // Fallback if a legacy backend returns only recipients
+    if (!state.parsedColumns.length && Array.isArray(data.recipients)) {
+      state.fileRecipients = data.recipients;
+      el.fileSummaryContent.textContent =
+        `${file.name}: ${data.valid_count} valid email(s) extracted` +
+        (data.invalid_count > 0 ? `, ${data.invalid_count} invalid skipped` : "") +
+        (data.merge_fields?.length ? ` (merge fields: ${data.merge_fields.join(", ")})` : "") +
+        ".";
+      renderRecipients();
+      return;
+    }
+
+    // Smart auto-detection (prefer backend hints, then frontend heuristics)
+    let emailCol = data.detected_email_column || "";
+    if (!emailCol || !state.parsedColumns.includes(emailCol)) {
+      emailCol = detectColumn(state.parsedColumns, EMAIL_HEADER_CANDIDATES)
+        || detectEmailColumnBySample(state.parsedColumns, state.parsedRows);
+    }
+
+    let nameCol = data.detected_name_column || "";
+    if (!nameCol || !state.parsedColumns.includes(nameCol) || nameCol === emailCol) {
+      nameCol = detectColumn(state.parsedColumns, NAME_HEADER_CANDIDATES, emailCol);
+    }
+
+    state.selectedEmailCol = emailCol;
+    state.selectedNameCol = nameCol;
+
+    populateMappingDropdowns();
+    setCollapsible(el.fileMappingPanel, true);
+    extractRecipientsFromMapping();
   } catch (err) {
+    state.fileName = "";
+    state.parsedColumns = [];
+    state.parsedRows = [];
+    state.selectedEmailCol = "";
+    state.selectedNameCol = "";
     state.fileRecipients = [];
-    el.fileSummary.classList.add("hidden");
+    setCollapsible(el.fileSummary, false);
+    setCollapsible(el.fileMappingPanel, false);
     showAlert(err.message);
     renderRecipients();
   }
@@ -211,6 +757,7 @@ async function generateTemplate() {
   }
 
   el.generateBtn.disabled = true;
+  el.generateBtn.classList.add("is-loading");
   el.regenerateBtn.disabled = true;
   el.generateSpinner.classList.remove("hidden");
   el.generateBtnText.textContent = "Generating with Cohere AI...";
@@ -232,14 +779,14 @@ async function generateTemplate() {
     }
 
     state.generatedHtml = data.html;
-    el.previewEmpty.classList.add("hidden");
-    el.previewIframe.classList.remove("hidden");
     el.previewIframe.srcdoc = data.html;
-    showAlert("Template generated! Preview it on the right or tweak your style and click Regenerate.", "success");
+    el.previewEmpty.classList.add("is-hidden");
+    el.previewIframe.classList.add("is-visible");
   } catch (err) {
     showAlert(`${err.message} You can adjust your prompt and retry.`);
   } finally {
     el.generateBtn.disabled = false;
+    el.generateBtn.classList.remove("is-loading");
     el.generateSpinner.classList.add("hidden");
     el.generateBtnText.textContent = "Generate Template with Cohere AI";
     updateSendButtonState();
@@ -248,13 +795,14 @@ async function generateTemplate() {
 
 async function executeSendEmails() {
   clearAlert();
-  const recipients = getMergedRecipients();
+  const recipients = getMergedRecipients(false);
   const subject = el.subjectInput.value.trim();
 
   el.sendBtn.disabled = true;
+  el.sendBtn.classList.add("is-loading");
   el.sendSpinner.classList.remove("hidden");
   el.sendBtnText.textContent = `Sending to ${recipients.length} recipient(s)...`;
-  el.sendSummary.classList.add("hidden");
+  setCollapsible(el.sendSummary, false);
 
   try {
     const res = await fetch("/api/send-emails", {
@@ -272,9 +820,10 @@ async function executeSendEmails() {
       throw new Error(data.detail || "Failed to send emails.");
     }
 
-    let html = `<strong>Delivery Summary</strong> (SMTP port ${data.smtp_port}): `;
-    html += `<span style="color:#15803d;font-weight:700;">${data.sent_count} sent</span>, `;
-    html += `<span style="color:${data.failed_count ? "#dc2626" : "#64748b"};font-weight:700;">${data.failed_count} failed</span>.`;
+    const failedClass = data.failed_count ? "summary-failed" : "summary-zero";
+    let html = `<strong>Delivery Summary</strong> (SMTP port ${escapeHtml(data.smtp_port)}): `;
+    html += `<span class="summary-sent">${data.sent_count} sent</span>, `;
+    html += `<span class="${failedClass}">${data.failed_count} failed</span>.`;
 
     if (data.failed?.length) {
       html += `<ul class="summary-errors">` +
@@ -282,8 +831,8 @@ async function executeSendEmails() {
         `</ul>`;
     }
 
-    el.sendSummary.innerHTML = html;
-    el.sendSummary.classList.remove("hidden");
+    el.sendSummaryContent.innerHTML = html;
+    setCollapsible(el.sendSummary, true);
 
     if (data.failed_count === 0) {
       showAlert(`All ${data.sent_count} email(s) sent successfully!`, "success");
@@ -293,6 +842,7 @@ async function executeSendEmails() {
   } catch (err) {
     showAlert(err.message);
   } finally {
+    el.sendBtn.classList.remove("is-loading");
     el.sendSpinner.classList.add("hidden");
     el.sendBtnText.textContent = "Send Emails";
     updateSendButtonState();
@@ -306,23 +856,90 @@ async function checkServerHealth() {
     state.maxPerRequest = data.max_recipients_per_request || 50;
     el.maxBatchLabel.textContent = state.maxPerRequest;
 
-    const coherePill = data.cohere_configured
-      ? `<span class="pill pill-ok">Cohere Ready</span>`
-      : `<span class="pill pill-warn">Missing COHERE_API_KEY</span>`;
-    const smtpPill = data.smtp_configured
-      ? `<span class="pill pill-ok">SMTP Ready</span>`
-      : `<span class="pill pill-warn">Missing SMTP Env</span>`;
-
-    el.serverStatus.innerHTML = coherePill + smtpPill;
+    const warnings = [];
+    if (!data.cohere_configured) {
+      warnings.push(`<span class="pill pill-warn">Missing COHERE_API_KEY</span>`);
+    }
+    if (!data.smtp_configured) {
+      warnings.push(`<span class="pill pill-warn">Missing SMTP Env</span>`);
+    }
+    el.serverStatus.innerHTML = warnings.join("");
   } catch {
     el.serverStatus.innerHTML = `<span class="pill pill-warn">API Unreachable</span>`;
   }
 }
 
+/* =========================================================
+   Subtle 3D Tilt & Cursor Specular Spotlight
+   ========================================================= */
+function init3DCardTilt() {
+  const MAX_TILT = 2.1;
+
+  el.tiltCards.forEach((card) => {
+    let rafId = null;
+
+    const resetTilt = () => {
+      card.classList.remove("is-tilting");
+      card.style.setProperty("--rx", "0deg");
+      card.style.setProperty("--ry", "0deg");
+      card.style.setProperty("--tz", "0px");
+      card.style.setProperty("--glow-opacity", "0");
+    };
+
+    card.addEventListener("pointermove", (e) => {
+      if (prefersReducedMotion.matches || !supportsFinePointer.matches) return;
+      if (e.pointerType !== "mouse") return;
+
+      const rect = card.getBoundingClientRect();
+      const px = (e.clientX - rect.left) / rect.width;
+      const py = (e.clientY - rect.top) / rect.height;
+
+      const isEditing = card.contains(document.activeElement) &&
+        /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || "");
+      const strength = isEditing ? MAX_TILT * 0.35 : MAX_TILT;
+
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        const rotateY = (px - 0.5) * strength * 2;
+        const rotateX = (0.5 - py) * strength * 2;
+        card.classList.add("is-tilting");
+        card.style.setProperty("--rx", `${rotateX.toFixed(2)}deg`);
+        card.style.setProperty("--ry", `${rotateY.toFixed(2)}deg`);
+        card.style.setProperty("--tz", isEditing ? "0px" : "4px");
+        card.style.setProperty("--mx", `${(px * 100).toFixed(1)}%`);
+        card.style.setProperty("--my", `${(py * 100).toFixed(1)}%`);
+        card.style.setProperty("--glow-opacity", "1");
+      });
+    });
+
+    card.addEventListener("pointerleave", () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      resetTilt();
+    });
+
+    card.addEventListener("focusin", () => {
+      card.style.setProperty("--rx", "0deg");
+      card.style.setProperty("--ry", "0deg");
+      card.style.setProperty("--tz", "0px");
+    });
+
+    card.addEventListener("animationend", (e) => {
+      if (e.animationName === "card3DEnter") {
+        card.classList.remove("entrance-card");
+      }
+    });
+  });
+}
+
 // Event Listeners
+el.alertDismissBtn.addEventListener("click", clearAlert);
+
 el.dropZone.addEventListener("click", () => el.fileInput.click());
 el.dropZone.addEventListener("keydown", (e) => {
-  if (e.key === "Enter" || e.key === " ") el.fileInput.click();
+  if (e.key === "Enter" || e.key === " ") {
+    e.preventDefault();
+    el.fileInput.click();
+  }
 });
 el.fileInput.addEventListener("change", (e) => handleFileUpload(e.target.files[0]));
 
@@ -343,26 +960,146 @@ el.dropZone.addEventListener("drop", (e) => {
   if (file) handleFileUpload(file);
 });
 
-el.manualEmails.addEventListener("input", parseManualInput);
-el.subjectInput.addEventListener("input", updateSendButtonState);
-
-el.recipientList.addEventListener("click", (e) => {
-  const btn = e.target.closest(".remove-item-btn");
-  if (!btn) return;
-  const emailToRemove = btn.dataset.email;
-  state.fileRecipients = state.fileRecipients.filter((r) => r.email !== emailToRemove);
-  state.manualEmails = state.manualEmails.filter((m) => m !== emailToRemove);
-  el.manualEmails.value = state.manualEmails.join(", ");
-  renderRecipients();
+// Column Mapping Dropdown Changes
+el.emailColumnSelect.addEventListener("change", () => {
+  state.selectedEmailCol = el.emailColumnSelect.value;
+  if (state.selectedNameCol === state.selectedEmailCol) {
+    state.selectedNameCol = "";
+    el.nameColumnSelect.value = "";
+  }
+  extractRecipientsFromMapping();
 });
 
+el.nameColumnSelect.addEventListener("change", () => {
+  state.selectedNameCol = el.nameColumnSelect.value;
+  extractRecipientsFromMapping();
+});
+
+// Manual Email + Name Paired Input
+el.addManualBtn.addEventListener("click", addManualFromPairInputs);
+
+[el.manualEmailInput, el.manualNameInput].forEach((input) => {
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      addManualFromPairInputs();
+    }
+  });
+});
+
+// Automatically handle multi-email paste directly into #manual-email-input
+el.manualEmailInput.addEventListener("paste", (e) => {
+  const pasted = e.clipboardData?.getData("text") || "";
+  if (/[\n,;<]/.test(pasted)) {
+    e.preventDefault();
+    clearAlert();
+    const { added, invalid } = parseBulkTextEntries(pasted);
+    state.manualInvalidCount += invalid;
+
+    if (added.length === 0) {
+      updateManualStats();
+      showAlert("No valid email addresses found in the pasted text.");
+      return;
+    }
+
+    for (const item of added) {
+      upsertManualRecipient(item.email, item.name);
+    }
+    renderRecipients();
+  }
+});
+
+// Bulk Paste Drawer Toggle & Import
+el.bulkPasteToggle.addEventListener("click", () => {
+  const willOpen = !el.bulkPastePanel.classList.contains("is-open");
+  setCollapsible(el.bulkPastePanel, willOpen);
+  el.bulkPasteToggle.setAttribute("aria-expanded", String(willOpen));
+  if (willOpen) {
+    setTimeout(() => el.manualEmails.focus({ preventScroll: true }), 120);
+  }
+});
+
+el.importBulkBtn.addEventListener("click", importBulkManualEmails);
+
+el.subjectInput.addEventListener("input", () => {
+  updateSendButtonState();
+  updatePreviewAddress();
+});
+
+// Merged Recipient List: Inline Edit, Save, Cancel, Remove
+el.recipientList.addEventListener("click", (e) => {
+  const removeBtn = e.target.closest(".remove-item-btn");
+  if (removeBtn) {
+    const emailToRemove = removeBtn.dataset.email;
+    state.fileRecipients = state.fileRecipients.filter((r) => (r.email || "").toLowerCase() !== emailToRemove);
+    state.manualEmails = state.manualEmails.filter((m) => (m.email || "").toLowerCase() !== emailToRemove);
+    if (state.editingEmail === emailToRemove) state.editingEmail = null;
+    renderRecipients();
+    return;
+  }
+
+  const editBtn = e.target.closest(".edit-item-btn");
+  if (editBtn) {
+    state.editingEmail = editBtn.dataset.email;
+    renderRecipients();
+    const nameInput = el.recipientList.querySelector(".inline-edit-name");
+    if (nameInput) nameInput.focus();
+    return;
+  }
+
+  const saveBtn = e.target.closest(".save-item-btn");
+  if (saveBtn) {
+    saveInlineEdit(saveBtn.closest("li"));
+    return;
+  }
+
+  if (e.target.closest(".cancel-edit-btn")) {
+    state.editingEmail = null;
+    clearAlert();
+    renderRecipients();
+  }
+});
+
+el.recipientList.addEventListener("keydown", (e) => {
+  const li = e.target.closest("li.is-editing");
+  if (!li) return;
+  if (e.key === "Enter") {
+    e.preventDefault();
+    saveInlineEdit(li);
+  } else if (e.key === "Escape") {
+    e.preventDefault();
+    state.editingEmail = null;
+    clearAlert();
+    renderRecipients();
+  }
+});
+
+// Clear All Recipients & Mapping Preview
 el.clearRecipientsBtn.addEventListener("click", () => {
+  state.fileName = "";
+  state.parsedColumns = [];
+  state.parsedRows = [];
+  state.selectedEmailCol = "";
+  state.selectedNameCol = "";
   state.fileRecipients = [];
   state.manualEmails = [];
-  el.manualEmails.value = "";
+  state.manualInvalidCount = 0;
+  state.editingEmail = null;
+
   el.fileInput.value = "";
-  el.fileSummary.classList.add("hidden");
-  el.manualStats.textContent = "0 valid manual emails";
+  el.manualEmailInput.value = "";
+  el.manualNameInput.value = "";
+  el.manualEmails.value = "";
+  el.emailColumnSelect.innerHTML = `<option value="">Select email column...</option>`;
+  el.nameColumnSelect.innerHTML = `<option value="">None (leave blank)</option>`;
+  el.filePreviewTable.innerHTML = "";
+  el.fileSummary.classList.remove("is-warn");
+
+  setCollapsible(el.fileSummary, false);
+  setCollapsible(el.fileMappingPanel, false);
+  setCollapsible(el.bulkPastePanel, false);
+  el.bulkPasteToggle.setAttribute("aria-expanded", "false");
+
   renderRecipients();
 });
 
@@ -379,23 +1116,54 @@ el.regenerateBtn.addEventListener("click", generateTemplate);
 
 el.toggleBtns.forEach((btn) => {
   btn.addEventListener("click", () => {
-    el.toggleBtns.forEach((b) => b.classList.remove("active"));
-    btn.classList.add("active");
-    el.previewIframe.classList.toggle("mobile", btn.dataset.mode === "mobile");
+    const mode = btn.dataset.mode;
+    const isMobile = mode === "mobile";
+    const changed = el.deviceFrame.dataset.mode !== mode;
+
+    el.toggleBtns.forEach((b) => {
+      const active = b === btn;
+      b.classList.toggle("active", active);
+      b.setAttribute("aria-pressed", String(active));
+    });
+    el.deviceToggle.dataset.activeMode = mode;
+    positionToggleIndicator();
+
+    el.deviceFrame.dataset.mode = mode;
+    el.deviceFrame.classList.toggle("mobile", isMobile);
+    el.previewIframe.classList.toggle("mobile", isMobile);
+    el.viewportTag.textContent = isMobile ? "375px" : "100%";
+
+    if (changed && !prefersReducedMotion.matches) {
+      el.deviceFrame.classList.remove("is-morphing");
+      void el.deviceFrame.offsetWidth;
+      el.deviceFrame.classList.add("is-morphing");
+    }
   });
 });
 
-el.sendBtn.addEventListener("click", () => {
-  const count = getMergedRecipients().length;
-  const subject = el.subjectInput.value.trim();
-  el.modalBody.textContent = `You are about to send "${subject}" to ${count} unique recipient(s). Continue?`;
-  el.confirmModal.classList.remove("hidden");
-});
-
-el.modalCancelBtn.addEventListener("click", () => el.confirmModal.classList.add("hidden"));
+el.sendBtn.addEventListener("click", openModal);
+el.modalCancelBtn.addEventListener("click", closeModal);
 el.modalConfirmBtn.addEventListener("click", () => {
-  el.confirmModal.classList.add("hidden");
+  closeModal();
   executeSendEmails();
 });
+el.confirmModal.addEventListener("click", (e) => {
+  if (e.target === el.confirmModal) closeModal();
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && el.confirmModal.classList.contains("is-open")) {
+    closeModal();
+  }
+});
 
+// Initialize sliding toggle indicator cleanly across load & resize
+positionToggleIndicator();
+window.addEventListener("resize", positionToggleIndicator);
+if (document.fonts?.ready) {
+  document.fonts.ready.then(positionToggleIndicator);
+}
+
+init3DCardTilt();
+updatePreviewAddress();
+updateManualStats();
 checkServerHealth();
