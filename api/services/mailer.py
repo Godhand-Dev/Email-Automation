@@ -1,3 +1,5 @@
+import base64
+import html as html_lib
 import os
 import re
 import smtplib
@@ -6,6 +8,8 @@ import ssl
 import time
 from email.message import EmailMessage
 from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+import httpx
 
 
 def _parse_ports(raw_ports: str) -> List[int]:
@@ -33,7 +37,6 @@ def _open_smtp_connection(
     smtp_port: int,
     timeout: int = 15,
 ) -> smtplib.SMTP:
-    """Opens a TLS/SSL SMTP connection without logging in yet."""
     context = ssl.create_default_context()
     if smtp_port == 465:
         return smtplib.SMTP_SSL(smtp_server, smtp_port, timeout=timeout, context=context)
@@ -50,7 +53,6 @@ def find_working_smtp_port(
     ports: Sequence[int] = (465, 587),
     timeout: int = 10,
 ) -> Tuple[Optional[int], List[str]]:
-    """Tests each configured SMTP port and returns the first reachable one."""
     errors: List[str] = []
     for port in ports:
         try:
@@ -78,17 +80,29 @@ def _strip_html_to_text(html: str) -> str:
 
 
 def render_merge_fields(html_template: str, recipient: Dict[str, Any]) -> str:
-    """Replaces {{name}} and any extra CSV merge fields like {{company}}."""
+    """Safely replaces {{name}}, {{email}}, and extra CSV merge fields."""
     raw_name = (recipient.get("name") or "").strip()
-    display_name = raw_name.title() if raw_name else "Friend"
+    display_name = html_lib.escape(raw_name.title() if raw_name else "Friend")
+    safe_email = html_lib.escape(str(recipient.get("email", "")))
 
-    rendered = re.sub(r"\{\{\s*name\s*\}\}", display_name, html_template, flags=re.IGNORECASE)
-    rendered = re.sub(r"\{\{\s*email\s*\}\}", recipient.get("email", ""), rendered, flags=re.IGNORECASE)
+    rendered = re.sub(
+        r"\{\{\s*name\s*\}\}",
+        lambda _: display_name,
+        html_template,
+        flags=re.IGNORECASE,
+    )
+    rendered = re.sub(
+        r"\{\{\s*email\s*\}\}",
+        lambda _: safe_email,
+        rendered,
+        flags=re.IGNORECASE,
+    )
 
     extra_fields = recipient.get("fields") or {}
     for key, val in extra_fields.items():
         pattern = r"\{\{\s*" + re.escape(str(key)) + r"\s*\}\}"
-        rendered = re.sub(pattern, str(val), rendered, flags=re.IGNORECASE)
+        safe_val = html_lib.escape(str(val))
+        rendered = re.sub(pattern, lambda _, v=safe_val: v, rendered, flags=re.IGNORECASE)
 
     return rendered
 
@@ -109,25 +123,81 @@ def build_email_message(
     return msg
 
 
+def send_batch_via_gmail_api(
+    recipients: List[Dict[str, Any]],
+    subject: str,
+    html_template: str,
+    sender_mail: str,
+    access_token: str,
+    sender_name: str = "",
+) -> Dict[str, Any]:
+    """Sends HTML emails using the authenticated user's Google OAuth token."""
+    sent: List[str] = []
+    failed: List[Dict[str, str]] = []
+    endpoint = "https://gmail.googleapis.com/gmail/v1/users/me/messages/send"
+    headers = {
+        "Authorization": f"Bearer {access_token}",
+        "Content-Type": "application/json",
+    }
+
+    with httpx.Client(timeout=20.0) as client:
+        for recipient in recipients:
+            email = recipient["email"]
+            personalized_html = render_merge_fields(html_template, recipient)
+            msg = build_email_message(
+                sender_mail=sender_mail,
+                sender_name=sender_name,
+                receiver_mail=email,
+                subject=subject,
+                html_body=personalized_html,
+            )
+            raw_b64 = base64.urlsafe_b64encode(msg.as_bytes()).decode("ascii")
+
+            try:
+                res = client.post(endpoint, headers=headers, json={"raw": raw_b64})
+                if res.status_code in (200, 202):
+                    sent.append(email)
+                else:
+                    detail = res.json().get("error", {}).get("message", res.text)
+                    failed.append({"email": email, "error": f"Gmail API ({res.status_code}): {detail}"})
+            except Exception as exc:
+                failed.append({"email": email, "error": str(exc)})
+
+    return {
+        "sent_count": len(sent),
+        "failed_count": len(failed),
+        "sent": sent,
+        "failed": failed,
+        "transport": "gmail_api",
+    }
+
+
 def send_batch_emails(
     recipients: List[Dict[str, Any]],
     subject: str,
     html_template: str,
+    sender_mail: Optional[str] = None,
+    sender_password: Optional[str] = None,
+    sender_name: Optional[str] = None,
+    smtp_server: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """
-    Sends HTML emails to a list of recipients, reusing a single SMTP session
-    for speed while falling back between configured ports (465/587).
-    """
+    """Sends HTML emails via SMTP using per-request manual credentials or server defaults."""
     cfg = get_smtp_config()
-    if not cfg["sender_mail"] or not cfg["sender_password"]:
+    active_mail = (sender_mail or cfg["sender_mail"]).strip()
+    active_password = (sender_password or cfg["sender_password"]).strip()
+    active_name = (sender_name if sender_name is not None else cfg["sender_name"]).strip()
+    active_server = (smtp_server or cfg["server"]).strip()
+
+    if not active_mail or not active_password:
         raise RuntimeError(
-            "SMTP credentials (SENDER_MAIL / SENDER_PASSWORD) are not configured on the server."
+            "Sender email and SMTP password/App Password are required. "
+            "Sign in with Google or enter them manually."
         )
 
-    active_port, port_errors = find_working_smtp_port(cfg["server"], cfg["ports"], timeout=10)
+    active_port, port_errors = find_working_smtp_port(active_server, cfg["ports"], timeout=10)
     if active_port is None:
         raise RuntimeError(
-            f"Could not connect to SMTP server {cfg['server']} on ports {cfg['ports']}. "
+            f"Could not connect to SMTP server {active_server} on ports {cfg['ports']}. "
             + " | ".join(port_errors)
         )
 
@@ -136,26 +206,26 @@ def send_batch_emails(
     server: Optional[smtplib.SMTP] = None
 
     def connect() -> smtplib.SMTP:
-        conn = _open_smtp_connection(cfg["server"], active_port, timeout=20)
-        conn.login(cfg["sender_mail"], cfg["sender_password"])
+        conn = _open_smtp_connection(active_server, active_port, timeout=20)
+        conn.login(active_mail, active_password)
         return conn
 
     try:
         server = connect()
     except smtplib.SMTPAuthenticationError as exc:
         raise RuntimeError(
-            "SMTP authentication failed. Verify SENDER_MAIL and use a valid App Password for SENDER_PASSWORD."
+            "SMTP authentication failed. Verify your sender email and use a valid App Password."
         ) from exc
     except Exception as exc:
         raise RuntimeError(f"SMTP login failed on port {active_port}: {exc}") from exc
 
     try:
-        for recipient in recipients:
+        for idx, recipient in enumerate(recipients):
             email = recipient["email"]
             personalized_html = render_merge_fields(html_template, recipient)
             msg = build_email_message(
-                sender_mail=cfg["sender_mail"],
-                sender_name=cfg["sender_name"],
+                sender_mail=active_mail,
+                sender_name=active_name,
                 receiver_mail=email,
                 subject=subject,
                 html_body=personalized_html,
@@ -164,7 +234,7 @@ def send_batch_emails(
             delivered = False
             last_error = ""
 
-            for attempt in range(1, 3):  # Up to 2 attempts per recipient to stay within timeout
+            for attempt in range(1, 3):
                 try:
                     if server is None:
                         server = connect()
@@ -173,16 +243,19 @@ def send_batch_emails(
                     delivered = True
                     break
                 except smtplib.SMTPAuthenticationError as exc:
-                    # Fatal auth error: stop immediately
                     failed.append({"email": email, "error": "SMTP authentication failed."})
-                    for remaining in recipients[recipients.index(recipient) + 1 :]:
-                        failed.append({"email": remaining["email"], "error": "Aborted due to SMTP auth error."})
+                    for remaining in recipients[idx + 1 :]:
+                        failed.append({
+                            "email": remaining["email"],
+                            "error": "Aborted due to SMTP auth error.",
+                        })
                     return {
                         "sent_count": len(sent),
                         "failed_count": len(failed),
                         "sent": sent,
                         "failed": failed,
                         "smtp_port": active_port,
+                        "transport": "smtp",
                         "warning": str(exc),
                     }
                 except (
@@ -215,4 +288,5 @@ def send_batch_emails(
         "sent": sent,
         "failed": failed,
         "smtp_port": active_port,
+        "transport": "smtp",
     }
