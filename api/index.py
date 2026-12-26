@@ -1,40 +1,43 @@
 import os
 import secrets
-import time
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlencode
 
+import httpx
 from dotenv import load_dotenv
-from fastapi import Cookie, FastAPI, File, HTTPException, Response, UploadFile
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
+from starlette.middleware.sessions import SessionMiddleware
 
 from api.services.ai_template import generate_email_html
 from api.services.data_manager import is_valid_email, parse_recipients_file
-from api.services.mailer import send_batch_emails
-from api.services.oauth_mailer import (
-    build_auth_url,
-    decode_session,
-    encode_session,
-    exchange_code_for_tokens,
-    fetch_google_profile,
-    is_oauth_configured,
-    send_batch_via_gmail_api,
-)
+from api.services.mailer import send_batch_emails, send_batch_via_gmail_api
 
 load_dotenv()
 
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024  # 5 MB
 MAX_RECIPIENTS_PER_REQUEST = int(os.getenv("MAX_RECIPIENTS_PER_REQUEST", "50"))
-OAUTH_COOKIE_NAME = "gmail_oauth_session"
-OAUTH_STATE_COOKIE = "gmail_oauth_state"
-IS_PROD = os.getenv("VERCEL_ENV") == "production" or os.getenv("ENV") == "production"
 
-app = FastAPI(title="Auto Emailer API", version="1.0.0")
+GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "").strip()
+GOOGLE_CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET", "").strip()
+GOOGLE_REDIRECT_URI = os.getenv("GOOGLE_REDIRECT_URI", "http://localhost:8000/api/auth/callback").strip()
+FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:8000").strip().rstrip("/")
+SESSION_SECRET = os.getenv("SESSION_SECRET", secrets.token_urlsafe(32))
+
+app = FastAPI(title="Auto Emailer API", version="1.1.0")
 
 app.add_middleware(
+    SessionMiddleware,
+    secret_key=SESSION_SECRET,
+    same_site="lax",
+    https_only=FRONTEND_URL.startswith("https://"),
+)
+app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=[FRONTEND_URL, "http://localhost:8000", "http://127.0.0.1:8000"],
+    allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -56,6 +59,12 @@ class SendEmailsRequest(BaseModel):
     subject: str = Field(..., min_length=1, max_length=200)
     html_template: str = Field(..., min_length=10)
     recipients: List[RecipientItem] = Field(..., min_length=1)
+    # Manual sender fields (used when not sending via logged-in Google account)
+    use_google_auth: bool = True
+    sender_mail: Optional[str] = ""
+    sender_name: Optional[str] = ""
+    sender_password: Optional[str] = ""
+    smtp_server: Optional[str] = ""
 
 
 @app.get("/api/health")
@@ -64,87 +73,87 @@ def health_check():
         "status": "ok",
         "cohere_configured": bool(os.getenv("COHERE_API_KEY")),
         "smtp_configured": bool(os.getenv("SENDER_MAIL") and os.getenv("SENDER_PASSWORD")),
-        "oauth_configured": is_oauth_configured(),
+        "google_oauth_configured": bool(GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET),
         "max_recipients_per_request": MAX_RECIPIENTS_PER_REQUEST,
     }
 
 
-@app.get("/api/auth/google/login")
-def google_login():
-    if not is_oauth_configured():
-        raise HTTPException(status_code=503, detail="Google OAuth is not configured on the server.")
+@app.get("/api/auth/google")
+def google_login(request: Request):
+    if not GOOGLE_CLIENT_ID or not GOOGLE_CLIENT_SECRET:
+        return RedirectResponse(
+            f"{FRONTEND_URL}/login.html?error=Google+OAuth+is+not+configured+on+the+server."
+        )
+
     state = secrets.token_urlsafe(24)
-    resp = RedirectResponse(url=build_auth_url(state), status_code=302)
-    resp.set_cookie(
-        key=OAUTH_STATE_COOKIE,
-        value=state,
-        httponly=True,
-        secure=IS_PROD,
-        samesite="lax",
-        max_age=300,
-    )
-    return resp
+    request.session["oauth_state"] = state
+
+    params = {
+        "client_id": GOOGLE_CLIENT_ID,
+        "redirect_uri": GOOGLE_REDIRECT_URI,
+        "response_type": "code",
+        "scope": "openid email profile https://www.googleapis.com/auth/gmail.send",
+        "access_type": "offline",
+        "prompt": "consent",
+        "state": state,
+    }
+    return RedirectResponse(f"https://accounts.google.com/o/oauth2/v2/auth?{urlencode(params)}")
 
 
-@app.get("/api/auth/google/callback")
-def google_callback(
-    code: Optional[str] = None,
-    state: Optional[str] = None,
-    error: Optional[str] = None,
-    stored_state: Optional[str] = Cookie(default=None, alias=OAUTH_STATE_COOKIE),
-):
-    if error or not code:
-        return RedirectResponse(url="/?oauth=denied", status_code=302)
-    if not state or not stored_state or state != stored_state:
-        return RedirectResponse(url="/?oauth=invalid_state", status_code=302)
+@app.get("/api/auth/callback")
+async def google_callback(request: Request, code: Optional[str] = None, state: Optional[str] = None):
+    expected_state = request.session.pop("oauth_state", None)
+    if not code or not state or state != expected_state:
+        return RedirectResponse(f"{FRONTEND_URL}/login.html?error=Invalid+or+expired+login+state.")
 
-    try:
-        tokens = exchange_code_for_tokens(code)
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        token_res = await client.post(
+            "https://oauth2.googleapis.com/token",
+            data={
+                "code": code,
+                "client_id": GOOGLE_CLIENT_ID,
+                "client_secret": GOOGLE_CLIENT_SECRET,
+                "redirect_uri": GOOGLE_REDIRECT_URI,
+                "grant_type": "authorization_code",
+            },
+        )
+        if token_res.status_code != 200:
+            return RedirectResponse(f"{FRONTEND_URL}/login.html?error=Failed+to+exchange+Google+token.")
+
+        tokens = token_res.json()
         access_token = tokens.get("access_token")
-        if not access_token:
-            raise RuntimeError("No access token returned by Google.")
-        profile = fetch_google_profile(access_token)
-        expires_in = int(tokens.get("expires_in", 3600))
 
-        session_cookie = encode_session({
-            "access_token": access_token,
-            "email": profile.get("email", ""),
-            "name": profile.get("name", ""),
-            "exp": int(time.time()) + expires_in - 60,
-        })
-    except Exception:
-        return RedirectResponse(url="/?oauth=failed", status_code=302)
+        userinfo_res = await client.get(
+            "https://www.googleapis.com/oauth2/v3/userinfo",
+            headers={"Authorization": f"Bearer {access_token}"},
+        )
+        if userinfo_res.status_code != 200:
+            return RedirectResponse(f"{FRONTEND_URL}/login.html?error=Could+not+load+Google+profile.")
 
-    resp = RedirectResponse(url="/?oauth=connected", status_code=302)
-    resp.delete_cookie(OAUTH_STATE_COOKIE)
-    resp.set_cookie(
-        key=OAUTH_COOKIE_NAME,
-        value=session_cookie,
-        httponly=True,
-        secure=IS_PROD,
-        samesite="lax",
-        max_age=max(60, expires_in - 60),
-    )
-    return resp
+        profile = userinfo_res.json()
+
+    request.session["user"] = {
+        "email": profile.get("email", ""),
+        "name": profile.get("name", ""),
+        "picture": profile.get("picture", ""),
+    }
+    request.session["google_access_token"] = access_token
+
+    return RedirectResponse(f"{FRONTEND_URL}/index.html")
 
 
 @app.get("/api/auth/me")
-def auth_me(session_cookie: Optional[str] = Cookie(default=None, alias=OAUTH_COOKIE_NAME)):
-    session = decode_session(session_cookie)
-    if not session:
-        return {"connected": False, "oauth_configured": is_oauth_configured()}
-    return {
-        "connected": True,
-        "oauth_configured": True,
-        "email": session.get("email", ""),
-        "name": session.get("name", ""),
-    }
+def get_current_user(request: Request):
+    user = request.session.get("user")
+    if not user:
+        return {"authenticated": False, "user": None}
+    return {"authenticated": True, "user": user}
 
 
 @app.post("/api/auth/logout")
-def auth_logout(response: Response):
-    response.delete_cookie(OAUTH_COOKIE_NAME)
-    return {"connected": False}
+def logout(request: Request):
+    request.session.clear()
+    return {"status": "logged_out"}
 
 
 @app.post("/api/parse-recipients")
@@ -186,10 +195,7 @@ def generate_template_endpoint(payload: GenerateTemplateRequest):
 
 
 @app.post("/api/send-emails")
-def send_emails_endpoint(
-    payload: SendEmailsRequest,
-    session_cookie: Optional[str] = Cookie(default=None, alias=OAUTH_COOKIE_NAME),
-):
+def send_emails_endpoint(request: Request, payload: SendEmailsRequest):
     seen = set()
     clean_recipients: List[Dict[str, Any]] = []
     invalid_emails: List[str] = []
@@ -220,23 +226,34 @@ def send_emails_endpoint(
             ),
         )
 
-    oauth_session = decode_session(session_cookie)
+    session_user = request.session.get("user")
+    access_token = request.session.get("google_access_token")
+
     try:
-        if oauth_session and oauth_session.get("access_token"):
+        if payload.use_google_auth and session_user and access_token:
             report = send_batch_via_gmail_api(
-                access_token=oauth_session["access_token"],
-                sender_mail=oauth_session.get("email", ""),
-                sender_name=oauth_session.get("name", ""),
                 recipients=clean_recipients,
                 subject=payload.subject.strip(),
                 html_template=payload.html_template,
+                sender_mail=session_user["email"],
+                access_token=access_token,
+                sender_name=(payload.sender_name or session_user.get("name") or "").strip(),
             )
         else:
+            manual_mail = (payload.sender_mail or "").strip().lower()
+            if manual_mail and not is_valid_email(manual_mail):
+                raise HTTPException(status_code=400, detail="Invalid manual sender email address.")
             report = send_batch_emails(
                 recipients=clean_recipients,
                 subject=payload.subject.strip(),
                 html_template=payload.html_template,
+                sender_mail=manual_mail or None,
+                sender_password=(payload.sender_password or "").strip() or None,
+                sender_name=(payload.sender_name or "").strip(),
+                smtp_server=(payload.smtp_server or "").strip() or None,
             )
+    except HTTPException:
+        raise
     except RuntimeError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     except Exception as exc:
