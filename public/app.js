@@ -37,15 +37,12 @@ const state = {
   generatedHtml: "",
   maxPerRequest: 50,
   lastTriggerEl: null,
+  authUser: null,         // { email, name, picture } | null
 };
 
 // DOM References
 const el = {
   serverStatus: document.getElementById("server-status"),
-  connectGmailBtn: document.getElementById("connect-gmail-btn"),
-  connectedSenderPill: document.getElementById("connected-sender-pill"),
-  connectedEmailText: document.getElementById("connected-email-text"),
-  disconnectGmailBtn: document.getElementById("disconnect-gmail-btn"),
   alertBanner: document.getElementById("alert-banner"),
   alertIcon: document.getElementById("alert-icon"),
   alertMessage: document.getElementById("alert-message"),
@@ -91,6 +88,13 @@ const el = {
   viewportTag: document.getElementById("viewport-tag"),
   previewEmpty: document.getElementById("preview-empty"),
   previewIframe: document.getElementById("preview-iframe"),
+  googleSenderStatus: document.getElementById("google-sender-status"),
+  loggedInEmail: document.getElementById("logged-in-email"),
+  logoutBtn: document.getElementById("logout-btn"),
+  manualSenderFields: document.getElementById("manual-sender-fields"),
+  senderEmailInput: document.getElementById("sender-email-input"),
+  senderNameInput: document.getElementById("sender-name-input"),
+  senderPasswordInput: document.getElementById("sender-password-input"),
   sendBtn: document.getElementById("send-btn"),
   sendSpinner: document.getElementById("send-spinner"),
   sendBtnText: document.getElementById("send-btn-text"),
@@ -159,7 +163,9 @@ function openModal() {
   state.lastTriggerEl = document.activeElement;
   const count = getMergedRecipients().length;
   const subject = el.subjectInput.value.trim();
-  el.modalBody.textContent = `You are about to send "${subject}" to ${count} unique recipient(s). Continue?`;
+  const senderLabel = state.authUser?.email || el.senderEmailInput?.value.trim() || "your configured sender email";
+  el.modalBody.textContent =
+    `You are about to send "${subject}" from ${senderLabel} to ${count} unique recipient(s). Continue?`;
   el.confirmModal.classList.add("is-open");
   el.confirmModal.setAttribute("aria-hidden", "false");
   requestAnimationFrame(() => el.modalConfirmBtn.focus({ preventScroll: true }));
@@ -171,6 +177,30 @@ function closeModal() {
   if (state.lastTriggerEl && typeof state.lastTriggerEl.focus === "function") {
     state.lastTriggerEl.focus({ preventScroll: true });
     state.lastTriggerEl = null;
+  }
+}
+
+/* =========================================================
+   Google Auth State & Sender Mode
+   ========================================================= */
+async function loadAuthState() {
+  try {
+    const res = await fetch("/api/auth/me", { credentials: "include" });
+    const data = await res.json();
+    if (data.authenticated && data.user?.email) {
+      state.authUser = data.user;
+      el.loggedInEmail.textContent = data.user.email;
+      el.googleSenderStatus.classList.remove("hidden");
+      el.manualSenderFields.classList.add("hidden");
+    } else {
+      state.authUser = null;
+      el.googleSenderStatus.classList.add("hidden");
+      el.manualSenderFields.classList.remove("hidden");
+    }
+  } catch {
+    state.authUser = null;
+    el.googleSenderStatus.classList.add("hidden");
+    el.manualSenderFields.classList.remove("hidden");
   }
 }
 
@@ -806,11 +836,16 @@ async function executeSendEmails() {
   try {
     const res = await fetch("/api/send-emails", {
       method: "POST",
+      credentials: "include",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         subject,
         html_template: state.generatedHtml,
         recipients,
+        use_google_auth: Boolean(state.authUser),
+        sender_mail: el.senderEmailInput?.value.trim() || "",
+        sender_name: el.senderNameInput?.value.trim() || "",
+        sender_password: el.senderPasswordInput?.value || "",
       }),
     });
     const data = await res.json();
@@ -820,7 +855,10 @@ async function executeSendEmails() {
     }
 
     const failedClass = data.failed_count ? "summary-failed" : "summary-zero";
-    let html = `<strong>Delivery Summary</strong> (${escapeHtml(data.smtp_port)}): `;
+    const transportLabel = data.transport === "gmail_api"
+      ? "Gmail API"
+      : `SMTP port ${escapeHtml(data.smtp_port)}`;
+    let html = `<strong>Delivery Summary</strong> (${transportLabel}): `;
     html += `<span class="summary-sent">${data.sent_count} sent</span>, `;
     html += `<span class="${failedClass}">${data.failed_count} failed</span>.`;
 
@@ -848,28 +886,6 @@ async function executeSendEmails() {
   }
 }
 
-async function checkAuthStatus() {
-  try {
-    const res = await fetch("/api/auth/me");
-    const data = await res.json();
-
-    if (data.connected && data.email) {
-      el.connectGmailBtn.classList.add("hidden");
-      el.connectedEmailText.textContent = data.email;
-      el.connectedSenderPill.classList.remove("hidden");
-    } else if (data.oauth_configured) {
-      el.connectedSenderPill.classList.add("hidden");
-      el.connectGmailBtn.classList.remove("hidden");
-    } else {
-      el.connectGmailBtn.classList.add("hidden");
-      el.connectedSenderPill.classList.add("hidden");
-    }
-  } catch {
-    el.connectGmailBtn.classList.add("hidden");
-    el.connectedSenderPill.classList.add("hidden");
-  }
-}
-
 async function checkServerHealth() {
   try {
     const res = await fetch("/api/health");
@@ -881,8 +897,8 @@ async function checkServerHealth() {
     if (!data.cohere_configured) {
       warnings.push(`<span class="pill pill-warn">Missing COHERE_API_KEY</span>`);
     }
-    if (!data.smtp_configured && !data.oauth_configured) {
-      warnings.push(`<span class="pill pill-warn">Missing Sender Config</span>`);
+    if (!data.smtp_configured && !data.google_oauth_configured) {
+      warnings.push(`<span class="pill pill-warn">No Default Sender Configured</span>`);
     }
     el.serverStatus.innerHTML = warnings.join("");
   } catch {
@@ -955,10 +971,15 @@ function init3DCardTilt() {
 // Event Listeners
 el.alertDismissBtn.addEventListener("click", clearAlert);
 
-el.disconnectGmailBtn?.addEventListener("click", async () => {
-  await fetch("/api/auth/logout", { method: "POST" });
-  showAlert("Gmail disconnected. Falling back to server SMTP if configured.", "success");
-  checkAuthStatus();
+el.logoutBtn?.addEventListener("click", async () => {
+  try {
+    await fetch("/api/auth/logout", { method: "POST", credentials: "include" });
+  } finally {
+    state.authUser = null;
+    el.googleSenderStatus.classList.add("hidden");
+    el.manualSenderFields.classList.remove("hidden");
+    showAlert("Signed out. You can sign in again or enter a sender email manually.", "success");
+  }
 });
 
 el.dropZone.addEventListener("click", () => el.fileInput.click());
@@ -1014,6 +1035,7 @@ el.addManualBtn.addEventListener("click", addManualFromPairInputs);
   });
 });
 
+// Automatically handle multi-email paste directly into #manual-email-input
 el.manualEmailInput.addEventListener("paste", (e) => {
   const pasted = e.clipboardData?.getData("text") || "";
   if (/[\n,;<]/.test(pasted)) {
@@ -1182,19 +1204,6 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
-// Handle OAuth callback redirect feedback
-const oauthParam = new URLSearchParams(window.location.search).get("oauth");
-if (oauthParam) {
-  if (oauthParam === "connected") {
-    showAlert("Gmail account connected! Emails will be sent from your address.", "success");
-  } else if (oauthParam === "denied") {
-    showAlert("Google sign-in was canceled.");
-  } else {
-    showAlert("Could not connect Gmail. Please try again.");
-  }
-  window.history.replaceState({}, document.title, window.location.pathname);
-}
-
 // Initialize sliding toggle indicator cleanly across load & resize
 positionToggleIndicator();
 window.addEventListener("resize", positionToggleIndicator);
@@ -1205,5 +1214,5 @@ if (document.fonts?.ready) {
 init3DCardTilt();
 updatePreviewAddress();
 updateManualStats();
+loadAuthState();
 checkServerHealth();
-checkAuthStatus();
