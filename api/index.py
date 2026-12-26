@@ -1,32 +1,39 @@
+import base64
+import hashlib
+import hmac
 import os
 import secrets
 from typing import Any, Dict, List, Optional
-from urllib.parse import urlencode
 
 import httpx
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from starlette.middleware.sessions import SessionMiddleware
 
 from api.services.ai_template import generate_email_html
 from api.services.data_manager import is_valid_email, parse_recipients_file
-from api.services.mailer import send_batch_emails, send_batch_via_gmail_api
+from api.services.mailer import send_batch_emails
 
 load_dotenv()
 
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024  # 5 MB
 MAX_RECIPIENTS_PER_REQUEST = int(os.getenv("MAX_RECIPIENTS_PER_REQUEST", "50"))
 
-GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "").strip()
-GOOGLE_CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET", "").strip()
-GOOGLE_REDIRECT_URI = os.getenv("GOOGLE_REDIRECT_URI", "http://localhost:8000/api/auth/callback").strip()
 FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:8000").strip().rstrip("/")
 SESSION_SECRET = os.getenv("SESSION_SECRET", secrets.token_urlsafe(32))
+APP_PASSWORD_SECRET = os.getenv("APP_PASSWORD_SECRET", SESSION_SECRET)
 
-app = FastAPI(title="Auto Emailer API", version="1.1.0")
+SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip().rstrip("/")
+SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+
+QSTASH_URL = os.getenv("QSTASH_URL", "https://qstash.upstash.io/v2/publish").strip().rstrip("/")
+QSTASH_TOKEN = os.getenv("QSTASH_TOKEN", "").strip()
+PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", FRONTEND_URL).strip().rstrip("/")
+
+app = FastAPI(title="Auto Emailer API", version="2.0.0")
 
 app.add_middleware(
     SessionMiddleware,
@@ -41,6 +48,100 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+# ---------------------------------------------------------
+# Crypto Helpers (stdlib only — zero extra dependencies)
+# ---------------------------------------------------------
+def _hash_password(password: str, salt: Optional[str] = None) -> str:
+    salt_hex = salt or secrets.token_hex(16)
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt_hex.encode("utf-8"), 120_000)
+    return f"{salt_hex}${dk.hex()}"
+
+
+def _verify_password(password: str, stored: str) -> bool:
+    try:
+        salt_hex, expected_hex = stored.split("$", 1)
+    except ValueError:
+        return False
+    computed = _hash_password(password, salt_hex).split("$", 1)[1]
+    return hmac.compare_digest(computed, expected_hex)
+
+
+def _derive_stream(secret: str, nonce: bytes, length: int) -> bytes:
+    out = bytearray()
+    counter = 0
+    key = secret.encode("utf-8")
+    while len(out) < length:
+        block = hashlib.sha256(key + nonce + counter.to_bytes(4, "big")).digest()
+        out.extend(block)
+        counter += 1
+    return bytes(out[:length])
+
+
+def _encrypt_app_password(plain: str) -> str:
+    nonce = secrets.token_bytes(16)
+    raw = plain.encode("utf-8")
+    stream = _derive_stream(APP_PASSWORD_SECRET, nonce, len(raw))
+    cipher = bytes(a ^ b for a, b in zip(raw, stream))
+    mac = hmac.new(APP_PASSWORD_SECRET.encode("utf-8"), nonce + cipher, hashlib.sha256).digest()
+    return base64.urlsafe_b64encode(nonce + mac + cipher).decode("ascii")
+
+
+def _decrypt_app_password(token: str) -> str:
+    blob = base64.urlsafe_b64decode(token.encode("ascii"))
+    nonce, mac, cipher = blob[:16], blob[16:48], blob[48:]
+    expected_mac = hmac.new(APP_PASSWORD_SECRET.encode("utf-8"), nonce + cipher, hashlib.sha256).digest()
+    if not hmac.compare_digest(mac, expected_mac):
+        raise ValueError("Stored app password integrity check failed.")
+    stream = _derive_stream(APP_PASSWORD_SECRET, nonce, len(cipher))
+    return bytes(a ^ b for a, b in zip(cipher, stream)).decode("utf-8")
+
+
+# ---------------------------------------------------------
+# Supabase REST Helper
+# ---------------------------------------------------------
+def _supabase_configured() -> bool:
+    return bool(SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY)
+
+
+def _sb_headers(prefer: str = "return=representation") -> Dict[str, str]:
+    return {
+        "apikey": SUPABASE_SERVICE_ROLE_KEY,
+        "Authorization": f"Bearer {SUPABASE_SERVICE_ROLE_KEY}",
+        "Content-Type": "application/json",
+        "Prefer": prefer,
+    }
+
+
+def _sb_request(method: str, path: str, **kwargs) -> Any:
+    if not _supabase_configured():
+        raise HTTPException(
+            status_code=503,
+            detail="Supabase is not configured. Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.",
+        )
+    url = f"{SUPABASE_URL}/rest/v1/{path.lstrip('/')}"
+    with httpx.Client(timeout=15.0) as client:
+        res = client.request(method, url, headers=kwargs.pop("headers", _sb_headers()), **kwargs)
+    if res.status_code >= 400:
+        raise HTTPException(status_code=502, detail=f"Supabase error ({res.status_code}): {res.text}")
+    return res.json() if res.text else None
+
+
+# ---------------------------------------------------------
+# Request Models
+# ---------------------------------------------------------
+class SignupRequest(BaseModel):
+    first_name: str = Field(..., min_length=1, max_length=100)
+    last_name: str = Field(..., min_length=1, max_length=100)
+    email: str = Field(..., min_length=5, max_length=254)
+    google_app_password: str = Field(..., min_length=8, max_length=64)
+    password: str = Field(..., min_length=6, max_length=128)
+
+
+class LoginRequest(BaseModel):
+    email: str = Field(..., min_length=5, max_length=254)
+    password: str = Field(..., min_length=1, max_length=128)
 
 
 class GenerateTemplateRequest(BaseModel):
@@ -59,95 +160,135 @@ class SendEmailsRequest(BaseModel):
     subject: str = Field(..., min_length=1, max_length=200)
     html_template: str = Field(..., min_length=10)
     recipients: List[RecipientItem] = Field(..., min_length=1)
-    # Manual sender fields (used when not sending via logged-in Google account)
-    use_google_auth: bool = True
     sender_mail: Optional[str] = ""
     sender_name: Optional[str] = ""
     sender_password: Optional[str] = ""
     smtp_server: Optional[str] = ""
 
 
+def _dedupe_recipients(items: List[RecipientItem]):
+    seen = set()
+    clean: List[Dict[str, Any]] = []
+    invalid: List[str] = []
+    for item in items:
+        email = (item.email or "").strip().lower()
+        if not is_valid_email(email):
+            invalid.append(item.email)
+            continue
+        if email in seen:
+            continue
+        seen.add(email)
+        clean.append({
+            "email": email,
+            "name": (item.name or "").strip(),
+            "fields": item.fields or {},
+        })
+    return clean, invalid
+
+
+# ---------------------------------------------------------
+# Health & Auth Endpoints
+# ---------------------------------------------------------
 @app.get("/api/health")
 def health_check():
     return {
         "status": "ok",
         "cohere_configured": bool(os.getenv("COHERE_API_KEY")),
         "smtp_configured": bool(os.getenv("SENDER_MAIL") and os.getenv("SENDER_PASSWORD")),
-        "google_oauth_configured": bool(GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET),
+        "supabase_configured": _supabase_configured(),
+        "qstash_configured": bool(QSTASH_TOKEN),
         "max_recipients_per_request": MAX_RECIPIENTS_PER_REQUEST,
     }
 
 
-@app.get("/api/auth/google")
-def google_login(request: Request):
-    if not GOOGLE_CLIENT_ID or not GOOGLE_CLIENT_SECRET:
-        return RedirectResponse(
-            f"{FRONTEND_URL}/login.html?error=Google+OAuth+is+not+configured+on+the+server."
-        )
+@app.post("/api/auth/signup")
+def signup(request: Request, payload: SignupRequest):
+    email = payload.email.strip().lower()
+    if not is_valid_email(email):
+        raise HTTPException(status_code=400, detail="Please enter a valid email address.")
 
-    state = secrets.token_urlsafe(24)
-    request.session["oauth_state"] = state
+    existing = _sb_request("GET", "users", params={"email": f"eq.{email}", "select": "id"})
+    if existing:
+        raise HTTPException(status_code=409, detail="An account with this email already exists.")
 
-    params = {
-        "client_id": GOOGLE_CLIENT_ID,
-        "redirect_uri": GOOGLE_REDIRECT_URI,
-        "response_type": "code",
-        "scope": "openid email profile https://www.googleapis.com/auth/gmail.send",
-        "access_type": "offline",
-        "prompt": "consent",
-        "state": state,
+    clean_app_pw = payload.google_app_password.replace(" ", "").strip()
+    row = {
+        "first_name": payload.first_name.strip(),
+        "last_name": payload.last_name.strip(),
+        "email": email,
+        "password_hash": _hash_password(payload.password),
+        "app_password_encrypted": _encrypt_app_password(clean_app_pw),
     }
-    return RedirectResponse(f"https://accounts.google.com/o/oauth2/v2/auth?{urlencode(params)}")
+    created = _sb_request("POST", "users", json=row)
+    user = created[0]
 
-
-@app.get("/api/auth/callback")
-async def google_callback(request: Request, code: Optional[str] = None, state: Optional[str] = None):
-    expected_state = request.session.pop("oauth_state", None)
-    if not code or not state or state != expected_state:
-        return RedirectResponse(f"{FRONTEND_URL}/login.html?error=Invalid+or+expired+login+state.")
-
-    async with httpx.AsyncClient(timeout=15.0) as client:
-        token_res = await client.post(
-            "https://oauth2.googleapis.com/token",
-            data={
-                "code": code,
-                "client_id": GOOGLE_CLIENT_ID,
-                "client_secret": GOOGLE_CLIENT_SECRET,
-                "redirect_uri": GOOGLE_REDIRECT_URI,
-                "grant_type": "authorization_code",
-            },
-        )
-        if token_res.status_code != 200:
-            return RedirectResponse(f"{FRONTEND_URL}/login.html?error=Failed+to+exchange+Google+token.")
-
-        tokens = token_res.json()
-        access_token = tokens.get("access_token")
-
-        userinfo_res = await client.get(
-            "https://www.googleapis.com/oauth2/v3/userinfo",
-            headers={"Authorization": f"Bearer {access_token}"},
-        )
-        if userinfo_res.status_code != 200:
-            return RedirectResponse(f"{FRONTEND_URL}/login.html?error=Could+not+load+Google+profile.")
-
-        profile = userinfo_res.json()
-
-    request.session["user"] = {
-        "email": profile.get("email", ""),
-        "name": profile.get("name", ""),
-        "picture": profile.get("picture", ""),
+    session_user = {
+        "id": user["id"],
+        "first_name": user["first_name"],
+        "last_name": user["last_name"],
+        "email": user["email"],
+        "name": f"{user['first_name']} {user['last_name']}".strip(),
     }
-    request.session["google_access_token"] = access_token
+    request.session["user"] = session_user
+    return {
+        "authenticated": True,
+        "user": {**session_user, "app_password": clean_app_pw},
+    }
 
-    return RedirectResponse(f"{FRONTEND_URL}/index.html")
+
+@app.post("/api/auth/login")
+def login(request: Request, payload: LoginRequest):
+    email = payload.email.strip().lower()
+    if not is_valid_email(email):
+        raise HTTPException(status_code=400, detail="Please enter a valid Gmail/email address.")
+
+    rows = _sb_request(
+        "GET",
+        "users",
+        params={
+            "email": f"eq.{email}",
+            "select": "id,first_name,last_name,email,password_hash,app_password_encrypted",
+        },
+    )
+    if not rows or not _verify_password(payload.password, rows[0]["password_hash"]):
+        raise HTTPException(status_code=401, detail="Invalid email or password.")
+
+    user = rows[0]
+    app_pw = _decrypt_app_password(user["app_password_encrypted"])
+    session_user = {
+        "id": user["id"],
+        "first_name": user["first_name"],
+        "last_name": user["last_name"],
+        "email": user["email"],
+        "name": f"{user['first_name']} {user['last_name']}".strip(),
+    }
+    request.session["user"] = session_user
+    return {
+        "authenticated": True,
+        "user": {**session_user, "app_password": app_pw},
+    }
 
 
 @app.get("/api/auth/me")
 def get_current_user(request: Request):
-    user = request.session.get("user")
-    if not user:
+    session_user = request.session.get("user")
+    if not session_user:
         return {"authenticated": False, "user": None}
-    return {"authenticated": True, "user": user}
+
+    app_pw = ""
+    if _supabase_configured() and session_user.get("id"):
+        rows = _sb_request(
+            "GET",
+            "users",
+            params={"id": f"eq.{session_user['id']}", "select": "app_password_encrypted"},
+        )
+        if rows:
+            app_pw = _decrypt_app_password(rows[0]["app_password_encrypted"])
+
+    return {
+        "authenticated": True,
+        "user": {**session_user, "app_password": app_pw},
+    }
 
 
 @app.post("/api/auth/logout")
@@ -156,26 +297,24 @@ def logout(request: Request):
     return {"status": "logged_out"}
 
 
+# ---------------------------------------------------------
+# Parsing & Template Generation
+# ---------------------------------------------------------
 @app.post("/api/parse-recipients")
 async def parse_recipients_endpoint(file: UploadFile = File(...)):
     if not file.filename:
         raise HTTPException(status_code=400, detail="No file selected.")
-
     contents = await file.read()
     if not contents:
         raise HTTPException(status_code=400, detail="Uploaded file is empty.")
-
     if len(contents) > MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail="File too large. Maximum size is 5 MB.")
-
     try:
-        result = parse_recipients_file(contents, file.filename)
+        return parse_recipients_file(contents, file.filename)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Failed to parse file: {exc}") from exc
-
-    return result
 
 
 @app.post("/api/generate-template")
@@ -190,30 +329,15 @@ def generate_template_endpoint(payload: GenerateTemplateRequest):
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Template generation failed: {exc}") from exc
-
     return {"html": html}
 
 
+# ---------------------------------------------------------
+# Sync Batch Endpoint (Strict 50-recipient cap)
+# ---------------------------------------------------------
 @app.post("/api/send-emails")
 def send_emails_endpoint(request: Request, payload: SendEmailsRequest):
-    seen = set()
-    clean_recipients: List[Dict[str, Any]] = []
-    invalid_emails: List[str] = []
-
-    for item in payload.recipients:
-        email = (item.email or "").strip().lower()
-        if not is_valid_email(email):
-            invalid_emails.append(item.email)
-            continue
-        if email in seen:
-            continue
-        seen.add(email)
-        clean_recipients.append({
-            "email": email,
-            "name": (item.name or "").strip(),
-            "fields": item.fields or {},
-        })
-
+    clean_recipients, invalid_emails = _dedupe_recipients(payload.recipients)
     if not clean_recipients:
         raise HTTPException(status_code=400, detail="No valid recipients provided.")
 
@@ -222,38 +346,38 @@ def send_emails_endpoint(request: Request, payload: SendEmailsRequest):
             status_code=400,
             detail=(
                 f"Batch limit exceeded ({len(clean_recipients)} recipients). "
-                f"To avoid Vercel serverless timeouts, send at most {MAX_RECIPIENTS_PER_REQUEST} emails per request."
+                f"Send at most {MAX_RECIPIENTS_PER_REQUEST} recipients per request."
             ),
         )
 
-    session_user = request.session.get("user")
-    access_token = request.session.get("google_access_token")
+    session_user = request.session.get("user") or {}
+    active_mail = (payload.sender_mail or session_user.get("email") or "").strip().lower()
+    active_name = (payload.sender_name or session_user.get("name") or "").strip()
+    active_pw = (payload.sender_password or "").strip()
+
+    # Auto-fallback to stored Supabase App Password if logged in and blank
+    if not active_pw and session_user.get("id") and _supabase_configured():
+        rows = _sb_request(
+            "GET",
+            "users",
+            params={"id": f"eq.{session_user['id']}", "select": "app_password_encrypted"},
+        )
+        if rows:
+            active_pw = _decrypt_app_password(rows[0]["app_password_encrypted"])
+
+    if active_mail and not is_valid_email(active_mail):
+        raise HTTPException(status_code=400, detail="Invalid sender email address.")
 
     try:
-        if payload.use_google_auth and session_user and access_token:
-            report = send_batch_via_gmail_api(
-                recipients=clean_recipients,
-                subject=payload.subject.strip(),
-                html_template=payload.html_template,
-                sender_mail=session_user["email"],
-                access_token=access_token,
-                sender_name=(payload.sender_name or session_user.get("name") or "").strip(),
-            )
-        else:
-            manual_mail = (payload.sender_mail or "").strip().lower()
-            if manual_mail and not is_valid_email(manual_mail):
-                raise HTTPException(status_code=400, detail="Invalid manual sender email address.")
-            report = send_batch_emails(
-                recipients=clean_recipients,
-                subject=payload.subject.strip(),
-                html_template=payload.html_template,
-                sender_mail=manual_mail or None,
-                sender_password=(payload.sender_password or "").strip() or None,
-                sender_name=(payload.sender_name or "").strip(),
-                smtp_server=(payload.smtp_server or "").strip() or None,
-            )
-    except HTTPException:
-        raise
+        report = send_batch_emails(
+            recipients=clean_recipients,
+            subject=payload.subject.strip(),
+            html_template=payload.html_template,
+            sender_mail=active_mail or None,
+            sender_password=active_pw or None,
+            sender_name=active_name,
+            smtp_server=(payload.smtp_server or "").strip() or None,
+        )
     except RuntimeError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     except Exception as exc:
@@ -261,3 +385,171 @@ def send_emails_endpoint(request: Request, payload: SendEmailsRequest):
 
     report["invalid_skipped"] = invalid_emails
     return report
+
+
+# ---------------------------------------------------------
+# Async Queue Mode (Supabase + Upstash QStash + Polling)
+# ---------------------------------------------------------
+def _publish_qstash_chunk(job_id: str):
+    if not QSTASH_TOKEN:
+        return
+    target = f"{PUBLIC_BASE_URL}/api/campaigns/{job_id}/process-chunk"
+    with httpx.Client(timeout=10.0) as client:
+        client.post(
+            f"{QSTASH_URL}/{target}",
+            headers={"Authorization": f"Bearer {QSTASH_TOKEN}"},
+            json={"job_id": job_id},
+        )
+
+
+@app.post("/api/campaigns", status_code=202)
+def create_async_campaign(request: Request, payload: SendEmailsRequest):
+    clean_recipients, invalid_emails = _dedupe_recipients(payload.recipients)
+    if not clean_recipients:
+        raise HTTPException(status_code=400, detail="No valid recipients provided.")
+
+    session_user = request.session.get("user") or {}
+    sender_email = (payload.sender_mail or session_user.get("email") or "").strip().lower()
+    sender_name = (payload.sender_name or session_user.get("name") or "").strip()
+
+    campaign_rows = _sb_request(
+        "POST",
+        "campaigns",
+        json={
+            "user_id": session_user.get("id"),
+            "sender_email": sender_email,
+            "sender_name": sender_name,
+            "subject": payload.subject.strip(),
+            "html_template": payload.html_template,
+            "status": "queued",
+            "total_recipients": len(clean_recipients),
+        },
+    )
+    job_id = campaign_rows[0]["id"]
+
+    recipient_rows = [
+        {
+            "campaign_id": job_id,
+            "email": r["email"],
+            "name": r["name"],
+            "fields": r["fields"],
+            "status": "pending",
+        }
+        for r in clean_recipients
+    ]
+    _sb_request("POST", "campaign_recipients", json=recipient_rows)
+
+    _publish_qstash_chunk(job_id)
+
+    return JSONResponse(
+        status_code=202,
+        content={
+            "job_id": job_id,
+            "status": "queued",
+            "total_recipients": len(clean_recipients),
+            "invalid_skipped": invalid_emails,
+        },
+    )
+
+
+@app.get("/api/campaigns/{job_id}")
+def get_campaign_status(job_id: str):
+    rows = _sb_request(
+        "GET",
+        "campaigns",
+        params={
+            "id": f"eq.{job_id}",
+            "select": "id,status,total_recipients,sent_count,failed_count,updated_at",
+        },
+    )
+    if not rows:
+        raise HTTPException(status_code=404, detail="Campaign job not found.")
+
+    failed_rows = _sb_request(
+        "GET",
+        "campaign_recipients",
+        params={
+            "campaign_id": f"eq.{job_id}",
+            "status": "eq.failed",
+            "select": "email,name,error_message",
+        },
+    )
+    campaign = rows[0]
+    campaign["failed"] = failed_rows
+    return campaign
+
+
+@app.post("/api/campaigns/{job_id}/process-chunk")
+def process_campaign_chunk(job_id: str):
+    campaigns = _sb_request("GET", "campaigns", params={"id": f"eq.{job_id}"})
+    if not campaigns:
+        raise HTTPException(status_code=404, detail="Campaign not found.")
+    campaign = campaigns[0]
+
+    pending = _sb_request(
+        "GET",
+        "campaign_recipients",
+        params={
+            "campaign_id": f"eq.{job_id}",
+            "status": "eq.pending",
+            "limit": str(MAX_RECIPIENTS_PER_REQUEST),
+        },
+    )
+    if not pending:
+        return {"status": "done", "processed": 0}
+
+    _sb_request("PATCH", f"campaigns?id=eq.{job_id}", json={"status": "processing"})
+
+    # Load encrypted app password from user record
+    app_pw = ""
+    if campaign.get("user_id"):
+        u_rows = _sb_request(
+            "GET",
+            "users",
+            params={"id": f"eq.{campaign['user_id']}", "select": "app_password_encrypted"},
+        )
+        if u_rows:
+            app_pw = _decrypt_app_password(u_rows[0]["app_password_encrypted"])
+
+    report = send_batch_emails(
+        recipients=[{"email": r["email"], "name": r["name"], "fields": r["fields"] or {}} for r in pending],
+        subject=campaign["subject"],
+        html_template=campaign["html_template"],
+        sender_mail=campaign["sender_email"],
+        sender_password=app_pw or None,
+        sender_name=campaign.get("sender_name") or "",
+    )
+
+    for email in report.get("sent", []):
+        _sb_request(
+            "PATCH",
+            f"campaign_recipients?campaign_id=eq.{job_id}&email=eq.{email}",
+            json={"status": "sent", "error_message": None},
+        )
+    for item in report.get("failed", []):
+        _sb_request(
+            "PATCH",
+            f"campaign_recipients?campaign_id=eq.{job_id}&email=eq.{item['email']}",
+            json={"status": "failed", "error_message": item["error"]},
+        )
+
+    sent_total = campaign["sent_count"] + report.get("sent_count", 0)
+    failed_total = campaign["failed_count"] + report.get("failed_count", 0)
+    remaining = _sb_request(
+        "GET",
+        "campaign_recipients",
+        params={"campaign_id": f"eq.{job_id}", "status": "eq.pending", "select": "id", "limit": "1"},
+    )
+    new_status = "processing" if remaining else (
+        "completed_with_errors" if failed_total > 0 else "completed"
+    )
+    _sb_request(
+        "PATCH",
+        f"campaigns?id=eq.{job_id}",
+        json={"status": new_status, "sent_count": sent_total, "failed_count": failed_total},
+    )
+
+    if remaining:
+        _publish_qstash_chunk(job_id)
+
+    return {"status": new_status, "processed": len(pending), "has_more": bool(remaining)}
