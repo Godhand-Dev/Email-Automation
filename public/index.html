@@ -38,20 +38,7 @@
           <h1>Auto Emailer Studio</h1>
         </div>
       </div>
-
-      <div class="header-actions">
-        <div class="status-pills" id="server-status" aria-live="polite"></div>
-        <div class="oauth-control" id="oauth-control">
-          <a href="/api/auth/google/login" id="connect-gmail-btn" class="btn btn-secondary btn-sm hidden">
-            <span>Connect Gmail</span>
-          </a>
-          <div id="connected-sender-pill" class="pill pill-connected hidden">
-            <span id="connected-email-text"></span>
-            <button type="button" id="disconnect-gmail-btn" class="disconnect-btn" title="Disconnect Gmail"
-              aria-label="Disconnect Gmail">&times;</button>
-          </div>
-        </div>
-      </div>
+      <div class="status-pills" id="server-status" aria-live="polite"></div>
     </header>
 
     <div id="alert-banner" class="alert" role="alert" aria-live="assertive" aria-hidden="true">
@@ -189,7 +176,8 @@
               <div class="collapsible-inner">
                 <div class="collapsible-content">
                   <p class="bulk-hint">Paste comma, space, or newline-separated emails (or
-                    <code>Name &lt;email@domain.com&gt;</code>).</p>
+                    <code>Name &lt;email@domain.com&gt;</code>).
+                  </p>
                   <textarea id="manual-emails" rows="3"
                     placeholder="alice@example.com, bob@example.com&#10;Carol Smith &lt;carol@example.com&gt;"></textarea>
                   <div class="bulk-actions">
@@ -378,6 +366,29 @@
                   </svg>
                 </span>
                 <h2>5. Send Campaign</h2>
+              </div>
+            </div>
+
+            <!-- Sender Account (Google Auth or Manual SMTP) -->
+            <div id="sender-account-box" class="helper-text" style="margin-bottom: 14px;">
+              <div id="google-sender-status" class="hidden"
+                style="display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; border-radius: 10px; background: rgba(16, 185, 129, 0.1); border: 1px solid rgba(52, 211, 153, 0.28); color: #a7f3d0;">
+                <span>Sending via Google as: <strong id="logged-in-email"></strong></span>
+                <button type="button" id="logout-btn" class="bulk-toggle-btn">Sign out</button>
+              </div>
+
+              <div id="manual-sender-fields">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+                  <label class="field-label" for="sender-email-input" style="margin: 0;">Sender Email (Manual)</label>
+                  <a href="./login.html" class="bulk-toggle-btn" style="text-decoration: none;">Sign in with Google</a>
+                </div>
+                <input type="email" id="sender-email-input" autocomplete="email" placeholder="you@gmail.com"
+                  style="margin-bottom: 8px;" />
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+                  <input type="text" id="sender-name-input" autocomplete="name" placeholder="Sender Name (optional)" />
+                  <input type="password" id="sender-password-input" autocomplete="off"
+                    placeholder="SMTP App Password" />
+                </div>
               </div>
             </div>
 
