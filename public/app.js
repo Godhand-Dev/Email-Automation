@@ -37,7 +37,10 @@ const state = {
   generatedHtml: "",
   maxPerRequest: 50,
   lastTriggerEl: null,
-  authUser: null,         // { email, name, picture } | null
+  authUser: null,         // { email, name, picture, app_password? } | null
+  failedRecipients: [],   // [{ email, name, fields, error }]
+  deliveredEmails: [],    // string[]
+  isSending: false,
 };
 
 // DOM References
@@ -71,7 +74,6 @@ const el = {
   clearRecipientsBtn: document.getElementById("clear-recipients-btn"),
   batchWarning: document.getElementById("batch-warning"),
   batchWarningContent: document.getElementById("batch-warning-content"),
-  maxBatchLabel: document.getElementById("max-batch-label"),
   subjectInput: document.getElementById("subject-input"),
   contentInput: document.getElementById("content-input"),
   designInput: document.getElementById("design-input"),
@@ -88,16 +90,21 @@ const el = {
   viewportTag: document.getElementById("viewport-tag"),
   previewEmpty: document.getElementById("preview-empty"),
   previewIframe: document.getElementById("preview-iframe"),
-  googleSenderStatus: document.getElementById("google-sender-status"),
+  accountSenderStatus: document.getElementById("account-sender-status"),
   loggedInEmail: document.getElementById("logged-in-email"),
   logoutBtn: document.getElementById("logout-btn"),
   manualSenderFields: document.getElementById("manual-sender-fields"),
   senderEmailInput: document.getElementById("sender-email-input"),
   senderNameInput: document.getElementById("sender-name-input"),
   senderPasswordInput: document.getElementById("sender-password-input"),
+  sendProgressWrapper: document.getElementById("send-progress-wrapper"),
+  sendProgressLabel: document.getElementById("send-progress-label"),
+  sendProgressPct: document.getElementById("send-progress-pct"),
+  sendProgressBar: document.getElementById("send-progress-bar"),
   sendBtn: document.getElementById("send-btn"),
   sendSpinner: document.getElementById("send-spinner"),
   sendBtnText: document.getElementById("send-btn-text"),
+  retryFailedBtn: document.getElementById("retry-failed-btn"),
   sendSummary: document.getElementById("send-summary"),
   sendSummaryContent: document.getElementById("send-summary-content"),
   confirmModal: document.getElementById("confirm-modal"),
@@ -181,7 +188,7 @@ function closeModal() {
 }
 
 /* =========================================================
-   Google Auth State & Sender Mode
+   Auth State & Sender Mode
    ========================================================= */
 async function loadAuthState() {
   try {
@@ -190,16 +197,25 @@ async function loadAuthState() {
     if (data.authenticated && data.user?.email) {
       state.authUser = data.user;
       el.loggedInEmail.textContent = data.user.email;
-      el.googleSenderStatus.classList.remove("hidden");
+      el.accountSenderStatus.classList.remove("hidden");
       el.manualSenderFields.classList.add("hidden");
+
+      // Auto-populate sender inputs so App Password never has to be re-typed
+      if (el.senderEmailInput) el.senderEmailInput.value = data.user.email;
+      if (el.senderNameInput && !el.senderNameInput.value) {
+        el.senderNameInput.value = data.user.name || "";
+      }
+      if (el.senderPasswordInput && data.user.app_password) {
+        el.senderPasswordInput.value = data.user.app_password;
+      }
     } else {
       state.authUser = null;
-      el.googleSenderStatus.classList.add("hidden");
+      el.accountSenderStatus.classList.add("hidden");
       el.manualSenderFields.classList.remove("hidden");
     }
   } catch {
     state.authUser = null;
-    el.googleSenderStatus.classList.add("hidden");
+    el.accountSenderStatus.classList.add("hidden");
     el.manualSenderFields.classList.remove("hidden");
   }
 }
@@ -449,10 +465,8 @@ function updateSendButtonState() {
   const merged = getMergedRecipients();
   const hasSubject = el.subjectInput.value.trim().length > 0;
   const hasTemplate = state.generatedHtml.trim().length > 0;
-  const withinLimit = merged.length <= state.maxPerRequest;
-
-  el.sendBtn.disabled = !(merged.length > 0 && hasSubject && hasTemplate && withinLimit);
-  el.regenerateBtn.disabled = !hasTemplate;
+  el.sendBtn.disabled = state.isSending || !(merged.length > 0 && hasSubject && hasTemplate);
+  el.regenerateBtn.disabled = state.isSending || !hasTemplate;
 }
 
 function renderRecipients() {
@@ -509,10 +523,11 @@ function renderRecipients() {
     setCollapsible(el.recipientPreviewWrapper, true);
   }
 
-  if (merged.length > state.maxPerRequest) {
+  const chunkSize = state.maxPerRequest || 50;
+  if (merged.length > chunkSize) {
+    const batchCount = Math.ceil(merged.length / chunkSize);
     el.batchWarningContent.textContent =
-      `You have ${merged.length} recipients, exceeding the ${state.maxPerRequest}-per-request batch limit. ` +
-      `Remove extras or split into smaller batches to avoid Vercel serverless timeouts.`;
+      `You have ${merged.length} recipients. They will be sent automatically in ${batchCount} sequential batches of up to ${chunkSize}.`;
     setCollapsible(el.batchWarning, true);
   } else {
     setCollapsible(el.batchWarning, false);
@@ -686,6 +701,41 @@ function saveInlineEdit(li) {
 }
 
 /* =========================================================
+   Chunking & Progress Helpers
+   ========================================================= */
+function chunkArray(items, chunkSize) {
+  const chunks = [];
+  for (let i = 0; i < items.length; i += chunkSize) {
+    chunks.push(items.slice(i, i + chunkSize));
+  }
+  return chunks;
+}
+
+function updateProgressUI(processed, total) {
+  const pct = total > 0 ? Math.min(100, Math.round((processed / total) * 100)) : 0;
+  el.sendProgressLabel.textContent = `Sending ${processed} / ${total}…`;
+  el.sendProgressPct.textContent = `${pct}%`;
+  el.sendProgressBar.style.width = `${pct}%`;
+  setCollapsible(el.sendProgressWrapper, true);
+}
+
+function renderDeliverySummary(sentCount, failedList) {
+  const failedClass = failedList.length ? "summary-failed" : "summary-zero";
+  let html = `<strong>Delivery Summary</strong>: `;
+  html += `<span class="summary-sent">${sentCount} sent</span>, `;
+  html += `<span class="${failedClass}">${failedList.length} failed</span>.`;
+
+  if (failedList.length) {
+    html += `<ul class="summary-errors">` +
+      failedList.map((f) => `<li>${escapeHtml(f.email)} — ${escapeHtml(f.error)}</li>`).join("") +
+      `</ul>`;
+  }
+  el.sendSummaryContent.innerHTML = html;
+  setCollapsible(el.sendSummary, true);
+  el.retryFailedBtn.classList.toggle("hidden", failedList.length === 0);
+}
+
+/* =========================================================
    Backend API Actions
    ========================================================= */
 async function handleFileUpload(file) {
@@ -822,68 +872,126 @@ async function generateTemplate() {
   }
 }
 
-async function executeSendEmails() {
+async function executeSendEmails(overrideRecipients = null) {
   clearAlert();
-  const recipients = getMergedRecipients(false);
+  const isRetry = Array.isArray(overrideRecipients);
+  const targets = isRetry ? overrideRecipients : getMergedRecipients(false);
   const subject = el.subjectInput.value.trim();
 
+  if (!targets.length) {
+    showAlert("No recipients to send.");
+    return;
+  }
+
+  const chunks = chunkArray(targets, state.maxPerRequest || 50);
+  if (!isRetry) {
+    state.deliveredEmails = [];
+    state.failedRecipients = [];
+  } else {
+    state.failedRecipients = [];
+  }
+
+  state.isSending = true;
   el.sendBtn.disabled = true;
+  el.retryFailedBtn.disabled = true;
   el.sendBtn.classList.add("is-loading");
   el.sendSpinner.classList.remove("hidden");
-  el.sendBtnText.textContent = `Sending to ${recipients.length} recipient(s)...`;
-  setCollapsible(el.sendSummary, false);
+
+  let processed = 0;
+  const total = targets.length;
+  updateProgressUI(0, total);
+  renderDeliverySummary(state.deliveredEmails.length, state.failedRecipients);
 
   try {
-    const res = await fetch("/api/send-emails", {
-      method: "POST",
-      credentials: "include",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        subject,
-        html_template: state.generatedHtml,
-        recipients,
-        use_google_auth: Boolean(state.authUser),
-        sender_mail: el.senderEmailInput?.value.trim() || "",
-        sender_name: el.senderNameInput?.value.trim() || "",
-        sender_password: el.senderPasswordInput?.value || "",
-      }),
-    });
-    const data = await res.json();
+    for (let i = 0; i < chunks.length; i++) {
+      const chunk = chunks[i];
+      el.sendBtnText.textContent = `Batch ${i + 1}/${chunks.length}…`;
 
-    if (!res.ok) {
-      throw new Error(data.detail || "Failed to send emails.");
+      try {
+        const res = await fetch("/api/send-emails", {
+          method: "POST",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            subject,
+            html_template: state.generatedHtml,
+            recipients: chunk,
+            sender_mail: el.senderEmailInput?.value.trim() || state.authUser?.email || "",
+            sender_name: el.senderNameInput?.value.trim() || state.authUser?.name || "",
+            sender_password: el.senderPasswordInput?.value || state.authUser?.app_password || "",
+          }),
+        });
+        const data = await res.json();
+
+        if (!res.ok) {
+          throw new Error(data.detail || `Batch ${i + 1} failed.`);
+        }
+
+        if (Array.isArray(data.sent)) {
+          state.deliveredEmails.push(...data.sent);
+        }
+
+        if (Array.isArray(data.failed) && data.failed.length) {
+          const chunkByEmail = new Map(chunk.map((r) => [r.email.toLowerCase(), r]));
+          for (const f of data.failed) {
+            const orig = chunkByEmail.get(f.email.toLowerCase()) || { email: f.email, name: "", fields: {} };
+            state.failedRecipients.push({ ...orig, error: f.error });
+          }
+        }
+      } catch (chunkErr) {
+        // Preserve already-delivered chunks; mark only this chunk as failed
+        for (const r of chunk) {
+          state.failedRecipients.push({ ...r, error: chunkErr.message });
+        }
+      }
+
+      processed += chunk.length;
+      updateProgressUI(processed, total);
+      renderDeliverySummary(state.deliveredEmails.length, state.failedRecipients);
     }
 
-    const failedClass = data.failed_count ? "summary-failed" : "summary-zero";
-    const transportLabel = data.transport === "gmail_api"
-      ? "Gmail API"
-      : `SMTP port ${escapeHtml(data.smtp_port)}`;
-    let html = `<strong>Delivery Summary</strong> (${transportLabel}): `;
-    html += `<span class="summary-sent">${data.sent_count} sent</span>, `;
-    html += `<span class="${failedClass}">${data.failed_count} failed</span>.`;
-
-    if (data.failed?.length) {
-      html += `<ul class="summary-errors">` +
-        data.failed.map((f) => `<li>${escapeHtml(f.email)} — ${escapeHtml(f.error)}</li>`).join("") +
-        `</ul>`;
-    }
-
-    el.sendSummaryContent.innerHTML = html;
-    setCollapsible(el.sendSummary, true);
-
-    if (data.failed_count === 0) {
-      showAlert(`All ${data.sent_count} email(s) sent successfully!`, "success");
+    if (state.failedRecipients.length === 0) {
+      showAlert(`All ${state.deliveredEmails.length} email(s) sent successfully!`, "success");
     } else {
-      showAlert(`Sent ${data.sent_count} email(s), ${data.failed_count} failed. See summary below.`);
+      showAlert(
+        `${state.deliveredEmails.length} sent, ${state.failedRecipients.length} failed. Click "Retry Failed" to resend only the failed recipients.`
+      );
     }
-  } catch (err) {
-    showAlert(err.message);
   } finally {
+    state.isSending = false;
     el.sendBtn.classList.remove("is-loading");
     el.sendSpinner.classList.add("hidden");
     el.sendBtnText.textContent = "Send Emails";
+    el.retryFailedBtn.disabled = false;
     updateSendButtonState();
   }
+}
+
+// Optional helper if switching to Async Queue Mode (POST /api/campaigns + polling):
+async function pollCampaignStatus(jobId) {
+  const interval = setInterval(async () => {
+    try {
+      const res = await fetch(`/api/campaigns/${jobId}`, { credentials: "include" });
+      if (!res.ok) return;
+      const data = await res.json();
+      const processed = (data.sent_count || 0) + (data.failed_count || 0);
+      updateProgressUI(processed, data.total_recipients || processed);
+      renderDeliverySummary(
+        data.sent_count || 0,
+        (data.failed || []).map((f) => ({
+          email: f.email,
+          name: f.name || "",
+          fields: {},
+          error: f.error_message || "Failed",
+        }))
+      );
+      if (["completed", "completed_with_errors", "failed"].includes(data.status)) {
+        clearInterval(interval);
+      }
+    } catch {
+      clearInterval(interval);
+    }
+  }, 2000);
 }
 
 async function checkServerHealth() {
@@ -891,7 +999,6 @@ async function checkServerHealth() {
     const res = await fetch("/api/health");
     const data = await res.json();
     state.maxPerRequest = data.max_recipients_per_request || 50;
-    el.maxBatchLabel.textContent = state.maxPerRequest;
 
     const warnings = [];
     if (!data.cohere_configured) {
@@ -976,9 +1083,15 @@ el.logoutBtn?.addEventListener("click", async () => {
     await fetch("/api/auth/logout", { method: "POST", credentials: "include" });
   } finally {
     state.authUser = null;
-    el.googleSenderStatus.classList.add("hidden");
+    el.accountSenderStatus.classList.add("hidden");
     el.manualSenderFields.classList.remove("hidden");
     showAlert("Signed out. You can sign in again or enter a sender email manually.", "success");
+  }
+});
+
+el.retryFailedBtn?.addEventListener("click", () => {
+  if (state.failedRecipients.length > 0) {
+    executeSendEmails([...state.failedRecipients]);
   }
 });
 
