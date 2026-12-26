@@ -27,7 +27,11 @@ SESSION_SECRET = os.getenv("SESSION_SECRET", secrets.token_urlsafe(32))
 APP_PASSWORD_SECRET = os.getenv("APP_PASSWORD_SECRET", SESSION_SECRET)
 
 SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip().rstrip("/")
-SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+SUPABASE_KEY = (
+    os.getenv("SUPABASE_SECRET_KEY")
+    or os.getenv("SUPABASE_SERVICE_ROLE_KEY")
+    or ""
+).strip()
 
 QSTASH_URL = os.getenv("QSTASH_URL", "https://qstash.upstash.io/v2/publish").strip().rstrip("/")
 QSTASH_TOKEN = os.getenv("QSTASH_TOKEN", "").strip()
@@ -102,23 +106,25 @@ def _decrypt_app_password(token: str) -> str:
 # Supabase REST Helper
 # ---------------------------------------------------------
 def _supabase_configured() -> bool:
-    return bool(SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY)
+    return bool(SUPABASE_URL and SUPABASE_KEY)
 
 
 def _sb_headers(prefer: str = "return=representation") -> Dict[str, str]:
-    return {
-        "apikey": SUPABASE_SERVICE_ROLE_KEY,
-        "Authorization": f"Bearer {SUPABASE_SERVICE_ROLE_KEY}",
+    headers = {
+        "apikey": SUPABASE_KEY,
         "Content-Type": "application/json",
         "Prefer": prefer,
     }
+    if not SUPABASE_KEY.startswith("sb_secret_"):
+        headers["Authorization"] = f"Bearer {SUPABASE_KEY}"
+    return headers
 
 
 def _sb_request(method: str, path: str, **kwargs) -> Any:
     if not _supabase_configured():
         raise HTTPException(
             status_code=503,
-            detail="Supabase is not configured. Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.",
+            detail="Supabase is not configured. Set SUPABASE_URL and SUPABASE_SECRET_KEY.",
         )
     url = f"{SUPABASE_URL}/rest/v1/{path.lstrip('/')}"
     with httpx.Client(timeout=15.0) as client:
@@ -500,7 +506,6 @@ def process_campaign_chunk(job_id: str):
 
     _sb_request("PATCH", f"campaigns?id=eq.{job_id}", json={"status": "processing"})
 
-    # Load encrypted app password from user record
     app_pw = ""
     if campaign.get("user_id"):
         u_rows = _sb_request(
