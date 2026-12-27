@@ -112,6 +112,14 @@ const el = {
   modalCancelBtn: document.getElementById("modal-cancel-btn"),
   modalConfirmBtn: document.getElementById("modal-confirm-btn"),
   tiltCards: document.querySelectorAll(".tilt-card"),
+
+  appSidebar: document.getElementById("app-sidebar"),
+  sidebarToggleBtn: document.getElementById("sidebar-toggle-btn"),
+  themeToggleBtn: document.getElementById("theme-toggle-btn"),
+  themeToggleLabel: document.getElementById("theme-toggle-label"),
+  sidebarUserInitials: document.getElementById("sidebar-user-initials"),
+  sidebarUserName: document.getElementById("sidebar-user-name"),
+  sidebarUserEmail: document.getElementById("sidebar-user-email"),
 };
 
 const ALERT_ICONS = {
