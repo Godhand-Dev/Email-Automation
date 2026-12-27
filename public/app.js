@@ -190,9 +190,17 @@ function closeModal() {
 /* =========================================================
    Auth State & Sender Mode
    ========================================================= */
+function redirectToLogin() {
+  window.location.replace("./login.html");
+}
+
 async function loadAuthState() {
   try {
     const res = await fetch("/api/auth/me", { credentials: "include" });
+    if (!res.ok) {
+      redirectToLogin();
+      return false;
+    }
     const data = await res.json();
     if (data.authenticated && data.user?.email) {
       state.authUser = data.user;
@@ -208,15 +216,16 @@ async function loadAuthState() {
       if (el.senderPasswordInput && data.user.app_password) {
         el.senderPasswordInput.value = data.user.app_password;
       }
+
+      document.body.classList.remove("auth-pending");
+      return true;
     } else {
-      state.authUser = null;
-      el.accountSenderStatus.classList.add("hidden");
-      el.manualSenderFields.classList.remove("hidden");
+      redirectToLogin();
+      return false;
     }
   } catch {
-    state.authUser = null;
-    el.accountSenderStatus.classList.add("hidden");
-    el.manualSenderFields.classList.remove("hidden");
+    redirectToLogin();
+    return false;
   }
 }
 
@@ -1083,9 +1092,7 @@ el.logoutBtn?.addEventListener("click", async () => {
     await fetch("/api/auth/logout", { method: "POST", credentials: "include" });
   } finally {
     state.authUser = null;
-    el.accountSenderStatus.classList.add("hidden");
-    el.manualSenderFields.classList.remove("hidden");
-    showAlert("Signed out. You can sign in again or enter a sender email manually.", "success");
+    redirectToLogin();
   }
 });
 
@@ -1318,14 +1325,18 @@ document.addEventListener("keydown", (e) => {
 });
 
 // Initialize sliding toggle indicator cleanly across load & resize
-positionToggleIndicator();
 window.addEventListener("resize", positionToggleIndicator);
-if (document.fonts?.ready) {
-  document.fonts.ready.then(positionToggleIndicator);
-}
 
-init3DCardTilt();
-updatePreviewAddress();
-updateManualStats();
-loadAuthState();
-checkServerHealth();
+(async () => {
+  const isAuthenticated = await loadAuthState();
+  if (!isAuthenticated) return;
+
+  positionToggleIndicator();
+  if (document.fonts?.ready) {
+    document.fonts.ready.then(positionToggleIndicator);
+  }
+  init3DCardTilt();
+  updatePreviewAddress();
+  updateManualStats();
+  checkServerHealth();
+})();
