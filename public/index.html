@@ -13,7 +13,7 @@
   <link rel="stylesheet" href="./style.css" />
 </head>
 
-<body>
+<body class="auth-pending">
   <!-- Layered 3D ambient backdrop -->
   <div class="ambient-scene" aria-hidden="true">
     <div class="mesh-orb orb-1"></div>
@@ -378,10 +378,7 @@
               </div>
 
               <div id="manual-sender-fields">
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
-                  <label class="field-label" for="sender-email-input" style="margin: 0;">Sender Email</label>
-                  <a href="./login.html" class="bulk-toggle-btn" style="text-decoration: none;">Login / Sign Up</a>
-                </div>
+                <label class="field-label" for="sender-email-input" style="margin: 0 0 6px;">Sender Email</label>
                 <input type="email" id="sender-email-input" autocomplete="email" placeholder="you@gmail.com"
                   style="margin-bottom: 8px;" />
                 <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
