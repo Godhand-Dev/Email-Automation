@@ -35,6 +35,9 @@ const state = {
   manualInvalidCount: 0,
   editingEmail: null,     // string | null
   generatedHtml: "",
+  templates: [],          // [{ id, name, description, html }]
+  selectedTemplateIndex: -1,
+  includeRecipientName: false,
   maxPerRequest: 50,
   lastTriggerEl: null,
   authUser: null,         // { email, name, picture, app_password? } | null
@@ -76,12 +79,17 @@ const el = {
   batchWarningContent: document.getElementById("batch-warning-content"),
   subjectInput: document.getElementById("subject-input"),
   contentInput: document.getElementById("content-input"),
+  contentNameHint: document.getElementById("content-name-hint"),
+  includeNameCheckbox: document.getElementById("include-name-checkbox"),
   designInput: document.getElementById("design-input"),
   presetChips: document.querySelectorAll("#preset-chips .chip"),
   generateBtn: document.getElementById("generate-btn"),
   generateSpinner: document.getElementById("generate-spinner"),
   generateBtnText: document.getElementById("generate-btn-text"),
   regenerateBtn: document.getElementById("regenerate-btn"),
+  templateSelectorWrapper: document.getElementById("template-selector-wrapper"),
+  templateSelectorMeta: document.getElementById("template-selector-meta"),
+  templateSelector: document.getElementById("template-selector"),
   deviceToggle: document.querySelector(".device-toggle"),
   toggleIndicator: document.querySelector(".toggle-indicator"),
   toggleBtns: document.querySelectorAll(".device-toggle .toggle-btn"),
@@ -135,6 +143,7 @@ const ROW_ICONS = {
 };
 
 function setCollapsible(wrapper, open) {
+  if (!wrapper) return;
   wrapper.classList.toggle("is-open", open);
   wrapper.setAttribute("aria-hidden", String(!open));
 }
@@ -165,6 +174,59 @@ function updatePreviewAddress() {
   el.previewAddressLabel.textContent = subject
     ? subject.slice(0, 38) + (subject.length > 38 ? "…" : "")
     : "campaign-preview.html";
+}
+
+function selectTemplate(index) {
+  const chosen = state.templates[index];
+  if (!chosen) return;
+
+  state.selectedTemplateIndex = index;
+  state.generatedHtml = chosen.html;
+  el.previewIframe.srcdoc = chosen.html;
+  el.previewEmpty.classList.add("is-hidden");
+  el.previewIframe.classList.add("is-visible");
+
+  el.templateSelector?.querySelectorAll(".template-option").forEach((btn, idx) => {
+    const active = idx === index;
+    btn.classList.toggle("is-selected", active);
+    btn.setAttribute("aria-checked", String(active));
+  });
+
+  updateSendButtonState();
+}
+
+function renderTemplateSelector() {
+  if (!el.templateSelector) return;
+  if (!state.templates.length) {
+    el.templateSelector.innerHTML = "";
+    setCollapsible(el.templateSelectorWrapper, false);
+    return;
+  }
+
+  if (el.templateSelectorMeta) {
+    el.templateSelectorMeta.textContent =
+      `${state.templates.length} template${state.templates.length === 1 ? "" : "s"}`;
+  }
+
+  el.templateSelector.innerHTML = state.templates
+    .map(
+      (tpl, idx) => `
+        <button
+          type="button"
+          class="template-option${idx === state.selectedTemplateIndex ? " is-selected" : ""}"
+          role="radio"
+          aria-checked="${idx === state.selectedTemplateIndex}"
+          data-template-index="${idx}"
+          title="${escapeHtml(tpl.description || tpl.name)}"
+        >
+          <span class="template-option-num">#${idx + 1}</span>
+          <span class="template-option-name">${escapeHtml(tpl.name)}</span>
+          <span class="template-option-desc">${escapeHtml(tpl.description || "")}</span>
+        </button>`
+    )
+    .join("");
+
+  setCollapsible(el.templateSelectorWrapper, true);
 }
 
 function positionToggleIndicator() {
@@ -842,14 +904,15 @@ async function generateTemplate() {
   const subject = el.subjectInput.value.trim();
   const content = el.contentInput.value.trim();
   const designPreferences = el.designInput.value.trim();
+  const includeRecipientName = Boolean(el.includeNameCheckbox?.checked);
 
   if (!subject) {
-    showAlert("Please enter a subject line before generating a template.");
+    showAlert("Please enter a subject line before generating templates.");
     el.subjectInput.focus();
     return;
   }
   if (content.length < 5) {
-    showAlert("Please enter your email content before generating a template.");
+    showAlert("Please enter your email content before generating templates.");
     el.contentInput.focus();
     return;
   }
@@ -858,35 +921,47 @@ async function generateTemplate() {
   el.generateBtn.classList.add("is-loading");
   el.regenerateBtn.disabled = true;
   el.generateSpinner.classList.remove("hidden");
-  el.generateBtnText.textContent = "Generating with Cohere AI...";
+  el.generateBtnText.textContent = "Generating 5 Templates with Cohere AI...";
 
   try {
-    const res = await fetch("/api/generate-template", {
+    const res = await fetch("/api/generate-templates", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         subject,
         content,
         design_preferences: designPreferences,
+        include_recipient_name: includeRecipientName,
+        count: 5,
       }),
     });
     const data = await res.json();
 
     if (!res.ok) {
-      throw new Error(data.detail || "Cohere AI could not generate the template.");
+      throw new Error(data.detail || "Cohere AI could not generate the templates.");
     }
 
-    state.generatedHtml = data.html;
-    el.previewIframe.srcdoc = data.html;
-    el.previewEmpty.classList.add("is-hidden");
-    el.previewIframe.classList.add("is-visible");
+    const list = Array.isArray(data.templates) ? data.templates : [];
+    if (!list.length) {
+      throw new Error("No templates were returned. Please try again.");
+    }
+
+    state.templates = list;
+    state.selectedTemplateIndex = 0;
+    renderTemplateSelector();
+    selectTemplate(0);
+
+    showAlert(
+      `Generated ${list.length} template${list.length === 1 ? "" : "s"}. Select one in Live Preview before sending.`,
+      "success"
+    );
   } catch (err) {
     showAlert(`${err.message} You can adjust your prompt and retry.`);
   } finally {
     el.generateBtn.disabled = false;
     el.generateBtn.classList.remove("is-loading");
     el.generateSpinner.classList.add("hidden");
-    el.generateBtnText.textContent = "Generate Template with Cohere AI";
+    el.generateBtnText.textContent = "Generate 5 Templates with Cohere AI";
     updateSendButtonState();
   }
 }
@@ -938,6 +1013,7 @@ async function executeSendEmails(overrideRecipients = null) {
             sender_mail: el.senderEmailInput?.value.trim() || state.authUser?.email || "",
             sender_name: el.senderNameInput?.value.trim() || state.authUser?.name || "",
             sender_password: el.senderPasswordInput?.value || state.authUser?.app_password || "",
+            include_recipient_name: Boolean(el.includeNameCheckbox?.checked),
           }),
         });
         const data = await res.json();
@@ -1218,6 +1294,26 @@ el.importBulkBtn.addEventListener("click", importBulkManualEmails);
 el.subjectInput.addEventListener("input", () => {
   updateSendButtonState();
   updatePreviewAddress();
+});
+
+// Include Receiver Name Checkbox
+el.includeNameCheckbox?.addEventListener("change", () => {
+  state.includeRecipientName = el.includeNameCheckbox.checked;
+  if (el.contentNameHint) {
+    el.contentNameHint.textContent = state.includeRecipientName
+      ? "(each recipient's name will be added automatically)"
+      : "(recipient names are excluded unless checked below)";
+  }
+});
+
+// 5-Template Selector Click
+el.templateSelector?.addEventListener("click", (e) => {
+  const btn = e.target.closest(".template-option");
+  if (!btn) return;
+  const idx = Number(btn.dataset.templateIndex);
+  if (!Number.isNaN(idx)) {
+    selectTemplate(idx);
+  }
 });
 
 // Merged Recipient List: Inline Edit, Save, Cancel, Remove
