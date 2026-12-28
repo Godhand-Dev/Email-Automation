@@ -1335,7 +1335,11 @@ el.toggleBtns.forEach((btn) => {
     el.deviceFrame.classList.toggle("mobile", isMobile);
     el.previewIframe.classList.toggle("mobile", isMobile);
     el.iframeStage.classList.toggle("is-mobile", isMobile);
-    el.previewFullscreenBtn.classList.toggle("hidden", isMobile);
+    el.previewFullscreenBtn.disabled = isMobile;
+    el.previewFullscreenBtn.setAttribute(
+      "aria-label",
+      isMobile ? "Fullscreen is available in desktop mode" : "Enter fullscreen preview",
+    );
     el.viewportTag.textContent = isMobile ? "393 x 852" : "100%";
 
     if (changed && !prefersReducedMotion.matches) {
