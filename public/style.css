@@ -277,66 +277,65 @@ body.sidebar-collapsed {
   display: none;
 }
 
-/* User Info Block */
-.sidebar-user {
+/* Signed-In Account Footer */
+.sidebar-account-status {
+  margin-top: auto;
+  width: 100%;
+  min-width: 0;
+  padding: 12px 10px;
   display: flex;
-  align-items: center;
+  flex-direction: column;
   gap: 10px;
-  padding: 11px 10px;
   border-radius: 12px;
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid var(--border);
-  min-width: 0;
 }
 
-.app-sidebar.is-collapsed .sidebar-user {
+.sidebar-account-message {
+  margin: 0;
+  color: var(--text-soft);
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+.sidebar-account-message strong {
+  display: block;
+  color: var(--text);
+  font-size: 0.8rem;
+}
+
+.sidebar-logout-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.sidebar-logout-btn svg {
+  display: none;
+  flex-shrink: 0;
+}
+
+.app-sidebar.is-collapsed .sidebar-account-status {
+  width: 40px;
   padding: 4px;
   background: transparent;
   border-color: transparent;
-  justify-content: center;
 }
 
-.sidebar-user-avatar {
-  width: 34px;
-  height: 34px;
-  border-radius: 10px;
-  flex-shrink: 0;
-  display: grid;
-  place-items: center;
-  font-family: var(--font-display);
-  font-size: 0.78rem;
-  font-weight: 700;
-  color: #fff;
-  background: linear-gradient(145deg, var(--primary-1), var(--primary-2));
-}
-
-.sidebar-user-info {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-.app-sidebar.is-collapsed .sidebar-user-info {
+.app-sidebar.is-collapsed .sidebar-account-message,
+.app-sidebar.is-collapsed .sidebar-logout-label {
   display: none;
 }
 
-.sidebar-user-name {
-  font-size: 0.88rem;
-  font-weight: 700;
-  color: var(--text);
-  line-height: 1.25;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.app-sidebar.is-collapsed .sidebar-logout-btn {
+  width: 30px;
+  height: 30px;
+  padding: 0;
 }
 
-.sidebar-user-email {
-  font-size: 0.74rem;
-  color: var(--muted);
-  line-height: 1.3;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.app-sidebar.is-collapsed .sidebar-logout-btn svg {
+  display: block;
 }
 
 @media (max-width: 720px) {
@@ -402,7 +401,7 @@ html[data-theme="light"] .recipient-info strong {
 
 html[data-theme="light"] .sidebar-toggle-btn,
 html[data-theme="light"] .theme-toggle-btn,
-html[data-theme="light"] .sidebar-user {
+html[data-theme="light"] .sidebar-account-status {
   background: rgba(15, 23, 42, 0.04);
 }
 
