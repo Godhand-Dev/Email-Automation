@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en"> 
+<html lang="en">
 
 <head>
   <meta charset="UTF-8" />
@@ -236,6 +236,16 @@
 
             <p class="helper-text" id="manual-stats">0 valid manual email(s)</p>
 
+            <label class="checkbox-row" for="include-name-checkbox">
+              <input type="checkbox" id="include-name-checkbox" />
+              <span class="checkbox-custom" aria-hidden="true"></span>
+              <span class="checkbox-text">
+                <strong>Include recipient's name</strong>
+                <span class="checkbox-sub">Automatically adds each recipient's name greeting — no need to type
+                  <code>{{name}}</code></span>
+              </span>
+            </label>
+
             <div id="recipient-preview-wrapper" class="collapsible recipient-preview" aria-hidden="true">
               <div class="collapsible-inner">
                 <div class="collapsible-content">
@@ -279,20 +289,10 @@
 
             <label class="field-label" for="content-input">
               Email Body / Core Content
-              <span class="hint" id="content-name-hint">(recipient names are excluded unless checked below)</span>
+              <span class="hint" id="content-name-hint">(recipient names are excluded unless enabled in Recipients)</span>
             </label>
             <textarea id="content-input" rows="7"
               placeholder="We are excited to welcome you to our upcoming event..."></textarea>
-
-            <label class="checkbox-row" for="include-name-checkbox">
-              <input type="checkbox" id="include-name-checkbox" />
-              <span class="checkbox-custom" aria-hidden="true"></span>
-              <span class="checkbox-text">
-                <strong>Include receiver's name</strong>
-                <span class="checkbox-sub">Automatically adds each recipient's name greeting — no need to type
-                  <code>{{name}}</code></span>
-              </span>
-            </label>
           </div>
         </div>
 
