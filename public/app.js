@@ -1095,6 +1095,22 @@ function init3DCardTilt() {
 // Event Listeners
 el.alertDismissBtn.addEventListener("click", clearAlert);
 
+el.sidebarToggleBtn.addEventListener("click", () => {
+  const isCollapsed = !el.appSidebar.classList.contains("is-collapsed");
+  el.appSidebar.classList.toggle("is-collapsed", isCollapsed);
+  document.body.classList.toggle("sidebar-collapsed", isCollapsed);
+  el.sidebarToggleBtn.setAttribute("aria-expanded", String(!isCollapsed));
+  el.sidebarToggleBtn.setAttribute("aria-label", isCollapsed ? "Expand sidebar" : "Collapse sidebar");
+});
+
+el.themeToggleBtn.addEventListener("click", () => {
+  const isLight = document.documentElement.dataset.theme !== "light";
+  document.documentElement.dataset.theme = isLight ? "light" : "dark";
+  el.themeToggleBtn.setAttribute("aria-pressed", String(isLight));
+  el.themeToggleBtn.setAttribute("aria-label", `Switch to ${isLight ? "dark" : "light"} mode`);
+  el.themeToggleLabel.textContent = isLight ? "Dark Mode" : "Light Mode";
+});
+
 el.logoutBtn?.addEventListener("click", async () => {
   try {
     await fetch("/api/auth/logout", { method: "POST", credentials: "include" });
