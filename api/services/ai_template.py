@@ -1,43 +1,28 @@
 import os
 import re
-from typing import Optional
+from typing import Any, Dict, List, Optional
 
 import cohere
 
 
-SYSTEM_PROMPT = """You are an expert HTML email developer. Build a responsive, accessible, cross-client HTML email whose layout, colors, and typography are uniquely tailored to the subject and content—never reuse a generic card layout by default.
+SYSTEM_PROMPT = """You are an expert HTML email developer. Create a responsive, accessible, table-based HTML email uniquely tailored to the given subject and content. Never default to a generic centered card.
 
-Design Rules:
-- Vary structure, header treatment, palette, and font pairing to match the email's actual context (e.g., editorial digest, minimal letter, structured receipt, bold launch, urgent alert, event invite).
-- Ensure WCAG AA contrast. Use web-safe fonts, >=15px body text, and 1.5–1.6 line-height.
-- Follow any user design preferences over your inferred defaults.
-- Include only components supported by the content (no dummy buttons, filler sections, or broken image/social links).
-
-Technical Rules:
-- Table-based layout (`role="presentation"`, `cellpadding="0"`, `cellspacing="0"`, `border="0"`), inline CSS only, no JS/Grid/Flexbox.
-- Fluid container: `width: 100%; max-width: 600px;` with mobile-friendly padding.
-- Include a hidden preheader summarizing the email without repeating the subject.
-- Build CTAs as bulletproof `<td>`-styled table buttons.
-- Include `lang="en"` and `alt` text on any images.
-
-Content Rules:
-- Keep every fact, date, figure, name, and URL exactly as given. Never invent details, URLs, addresses, or unsubscribe links.
-- Use `{{name}}` only for personal greetings; do not invent other variables.
-- End with a minimal, tone-appropriate footer using only provided details.
-
-Output:
-Return ONLY raw HTML starting with `<!DOCTYPE html>` and ending with `</html>`. No markdown fences, notes, or commentary."""
+Rules:
+- Match layout, palette, and hierarchy to the email type (transactional, event, alert, newsletter, promo, etc.).
+- Sparse content → generous whitespace; dense content → clear sections. Lists/numbers → structured rows or cards.
+- Table layout only (role="presentation", cellpadding="0", cellspacing="0", border="0"), inline CSS, no JS/Flex/Grid.
+- Fluid width: 100% / max-width 600px. Body text ≥15px, line-height 1.5–1.6, web-safe fonts, WCAG AA contrast.
+- Hidden preheader that summarizes without repeating the subject.
+- CTAs as bulletproof <td> table buttons. lang="en" and alt text on images.
+- Keep every fact, name, date, figure, and URL exactly as given. Never invent details, links, or unsubscribe text.
+- Use {{name}} only for personalization. Minimal footer using only provided info.
+- Return ONLY raw HTML from <!DOCTYPE html> to </html>. No markdown or commentary."""
 
 
 def _strip_code_fences(raw_html: str) -> str:
-    """Removes markdown code fences and trims any leading/trailing commentary."""
     cleaned = raw_html.strip()
-
-    # Remove ```html ... ``` or ``` ... ```
     cleaned = re.sub(r"^```(?:html|HTML)?\s*", "", cleaned)
     cleaned = re.sub(r"\s*```$", "", cleaned)
-
-    # Extract from <!DOCTYPE html> or <html ...> to </html> if extra prose snuck in
     match = re.search(
         r"(<!DOCTYPE\s+html.*?</html\s*>|<html.*?</html\s*>)",
         cleaned,
@@ -45,16 +30,101 @@ def _strip_code_fences(raw_html: str) -> str:
     )
     if match:
         cleaned = match.group(1)
-
     return cleaned.strip()
+
+
+def analyze_content(subject: str, content: str) -> Dict[str, Any]:
+    text = f"{subject}\n{content}".lower()
+
+    is_transactional = any(k in text for k in (
+        "order", "receipt", "invoice", "payment", "shipped", "tracking",
+        "confirmation", "purchase", "refund",
+    ))
+    is_event = any(k in text for k in (
+        "invite", "invitation", "rsvp", "event", "webinar", "conference",
+        "register", "meetup", "workshop",
+    ))
+    is_alert = any(k in text for k in (
+        "urgent", "alert", "security", "password", "verify",
+        "action required", "suspicious", "login", "account locked",
+    ))
+    is_newsletter = any(k in text for k in (
+        "digest", "newsletter", "weekly", "roundup", "update",
+        "what's new", "this week",
+    ))
+    is_promotional = any(k in text for k in (
+        "sale", "discount", "offer", "launch", "new product",
+        "limited time", "shop now", "get started", "free trial",
+    ))
+
+    has_cta = any(k in text for k in (
+        "click", "learn more", "shop now", "get started", "claim",
+        "download", "register", "rsvp", "buy now", "try free",
+    ))
+    has_list = bool(re.search(r"(^|\n)\s*[-*•]\s", content, re.M)) or bool(
+        re.search(r"(^|\n)\s*\d+[.)]\s", content, re.M)
+    )
+    has_numbers = bool(re.search(r"\d", content))
+    word_count = len(content.split())
+
+    email_type = (
+        "transactional" if is_transactional else
+        "event" if is_event else
+        "alert" if is_alert else
+        "newsletter" if is_newsletter else
+        "promotional" if is_promotional else
+        "general"
+    )
+
+    return {
+        "type": email_type,
+        "has_cta": has_cta,
+        "has_list": has_list,
+        "has_numbers": has_numbers,
+        "length": word_count,
+    }
+
+
+def _ensure_preheader(html: str, content: str) -> str:
+    lower = html.lower()
+    if "preheader" in lower or "display:none" in lower or "max-height:0" in lower:
+        return html
+
+    summary = (content[:110] + "…") if len(content) > 110 else content
+    summary = re.sub(r"\s+", " ", summary).strip()
+    preheader = (
+        '<div style="display:none;font-size:1px;color:#ffffff;line-height:1px;'
+        'max-height:0;max-width:0;opacity:0;overflow:hidden;">'
+        f"{summary}"
+        "</div>"
+    )
+
+    body_match = re.search(r"<body[^>]*>", html, re.IGNORECASE)
+    if body_match:
+        insert_at = body_match.end()
+        return html[:insert_at] + preheader + html[insert_at:]
+    return preheader + html
+
+
+def _strip_invented_unsub(html: str) -> str:
+    patterns = [
+        r'<a[^>]*>\s*(unsubscribe|manage preferences|update preferences|opt[- ]?out)\s*</a>',
+        r'unsubscribe\s+from\s+this\s+list',
+        r'click\s+here\s+to\s+unsubscribe',
+    ]
+    cleaned = html
+    for pat in patterns:
+        cleaned = re.sub(pat, "", cleaned, flags=re.IGNORECASE)
+    return cleaned
 
 
 def generate_email_html(
     subject: str,
     content: str,
     design_preferences: Optional[str] = None,
+    brand_colors: Optional[List[str]] = None,
+    tone: Optional[str] = None,
 ) -> str:
-    """Calls Cohere AI v2 Chat API to produce a dynamic, context-aware HTML email template."""
     api_key = os.getenv("COHERE_API_KEY", "").strip()
     if not api_key:
         raise RuntimeError(
@@ -62,19 +132,31 @@ def generate_email_html(
         )
 
     model = os.getenv("COHERE_MODEL", "command-a-03-2025").strip() or "command-a-03-2025"
+    analysis = analyze_content(subject, content)
 
     prefs = (design_preferences or "").strip()
-    user_prompt = f"Subject: {subject.strip()}\n"
+    user_prompt = (
+        f"Subject: {subject.strip()}\n"
+        f"Email type hint: {analysis['type']}\n"
+        f"Content characteristics: CTA={analysis['has_cta']}, "
+        f"lists={analysis['has_list']}, numeric data={analysis['has_numbers']}, "
+        f"~{analysis['length']} words\n"
+    )
     if prefs:
         user_prompt += f"Design preferences: {prefs}\n"
+    if brand_colors:
+        user_prompt += f"Brand colors (primary first): {', '.join(brand_colors)}\n"
+    if tone:
+        user_prompt += f"Tone: {tone.strip()}\n"
     user_prompt += f"\nContent:\n{content.strip()}"
 
+    temperature = 0.55 if analysis["type"] in ("transactional", "alert") else 0.75
     client = cohere.ClientV2(api_key=api_key)
 
     try:
         response = client.chat(
             model=model,
-            temperature=0.75,
+            temperature=temperature,
             messages=[
                 {"role": "system", "content": SYSTEM_PROMPT},
                 {"role": "user", "content": user_prompt},
@@ -90,7 +172,6 @@ def generate_email_html(
     except Exception as exc:
         raise RuntimeError(f"Failed to contact Cohere AI: {exc}") from exc
 
-    # Extract text content safely from Cohere v2 response
     parts = getattr(getattr(response, "message", None), "content", None) or []
     raw_text = "".join(
         getattr(part, "text", "") for part in parts if getattr(part, "text", None)
@@ -102,4 +183,6 @@ def generate_email_html(
             "Cohere returned an empty or invalid HTML response. Please try regenerating."
         )
 
+    html = _ensure_preheader(html, content)
+    html = _strip_invented_unsub(html)
     return html
