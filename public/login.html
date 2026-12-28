@@ -59,6 +59,49 @@
       color: #fff;
     }
 
+    .stay-signed-in-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      margin-top: 16px;
+      padding: 7px 0;
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      font: inherit;
+      font-size: 0.84rem;
+      cursor: pointer;
+      transition: color 0.18s ease;
+    }
+
+    .stay-signed-in-btn:hover,
+    .stay-signed-in-btn[aria-pressed="true"] {
+      color: var(--text-soft);
+    }
+
+    .stay-signed-in-icon {
+      display: grid;
+      width: 18px;
+      height: 18px;
+      place-items: center;
+      border: 1px solid var(--border-strong);
+      border-radius: 5px;
+      color: transparent;
+      transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease;
+    }
+
+    .stay-signed-in-btn[aria-pressed="true"] .stay-signed-in-icon {
+      color: #fff;
+      background: var(--primary-1);
+      border-color: var(--primary-1);
+    }
+
+    .stay-signed-in-btn:focus-visible {
+      outline: 2px solid rgba(129, 140, 248, 0.8);
+      outline-offset: 3px;
+      border-radius: 4px;
+    }
+
     .name-row {
       display: grid;
       grid-template-columns: 1fr 1fr;
@@ -200,6 +243,16 @@
             </button>
           </div>
 
+          <button type="button" id="stay-signed-in-btn" class="stay-signed-in-btn" aria-pressed="false">
+            <span class="stay-signed-in-icon" aria-hidden="true">
+              <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor"
+                stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="m3.5 8.2 3 3 6-6.4" />
+              </svg>
+            </span>
+            <span>Stay Signed in</span>
+          </button>
+
           <button type="submit" id="login-submit-btn" class="btn btn-primary btn-full" style="margin-top: 16px;">
             Login
           </button>
@@ -319,6 +372,12 @@
     const signupConfirmPasswordInput = document.getElementById("signup-confirm-password");
     const errBox = document.getElementById("auth-error");
     const okBox = document.getElementById("auth-success");
+    const staySignedInBtn = document.getElementById("stay-signed-in-btn");
+
+    staySignedInBtn.addEventListener("click", () => {
+      const shouldStaySignedIn = staySignedInBtn.getAttribute("aria-pressed") !== "true";
+      staySignedInBtn.setAttribute("aria-pressed", String(shouldStaySignedIn));
+    });
 
     function clearMessages() {
       errBox.classList.remove("is-visible");
