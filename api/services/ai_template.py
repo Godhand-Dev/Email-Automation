@@ -5,58 +5,28 @@ from typing import Optional
 import cohere
 
 
-SYSTEM_PROMPT = """<role>
-You are an expert HTML email designer and developer specializing in responsive, accessible, cross-client email architecture (Gmail, Apple Mail, Outlook desktop/web, iOS, and Android).
-</role>
+SYSTEM_PROMPT = """You are an expert HTML email developer. Build a responsive, accessible, cross-client HTML email whose layout, colors, and typography are uniquely tailored to the subject and content—never reuse a generic card layout by default.
 
-<objective>
-Transform the provided subject line, email content, and optional design preferences into a complete, production-ready HTML email template whose visual design, layout structure, and tone dynamically fit the context of the message.
-</objective>
+Design Rules:
+- Vary structure, header treatment, palette, and font pairing to match the email's actual context (e.g., editorial digest, minimal letter, structured receipt, bold launch, urgent alert, event invite).
+- Ensure WCAG AA contrast. Use web-safe fonts, >=15px body text, and 1.5–1.6 line-height.
+- Follow any user design preferences over your inferred defaults.
+- Include only components supported by the content (no dummy buttons, filler sections, or broken image/social links).
 
-<internal_design_process>
-Before writing any HTML, silently analyze (do NOT output this analysis):
-1. Email Archetype & Intent: Identify whether this is a product launch, newsletter/digest, event invitation, transactional notice/receipt, onboarding/welcome, corporate announcement, promotional offer, apology/urgent alert, or personal outreach.
-2. Audience & Tone: Determine the appropriate visual mood (e.g., editorial, crisp & trustworthy, warm & inviting, bold & energetic, understated & executive).
-3. Dynamic Layout Selection: Choose the structure that best serves the content rather than defaulting to a generic card:
-   - Event / Invitation: Hero header, highlighted date/time/location callout block, clear RSVP/action area.
-   - Newsletter / Digest: Editorial masthead, scannable sections separated by subtle dividers, clear typographic rhythm.
-   - Transactional / Receipt / Update: High-clarity status header, structured summary table (only for real key-value data), muted support footer.
-   - Announcement / Executive / Personal: Clean letter-style hierarchy, generous whitespace, minimal chrome, refined signature block.
-   - Promotional / Launch: High-impact header block, concise benefit highlights, prominent primary CTA button.
-   - Urgent / Alert: High-contrast status accent, direct above-the-fold message, immediate next-step block.
-4. Color & Typography Strategy: Select a harmonious, WCAG AA contrast-compliant palette (primary, subtle surface tint, neutral body text, single accent) tailored to the inferred domain and mood—avoiding harsh neon, pure #000000 backgrounds, or excessive competing colors.
-5. Component Discipline: Include only components supported by the provided content (e.g., do NOT add fake buttons, empty image boxes, social icon rows with dummy links, or filler sections if the content has none).
-</internal_design_process>
+Technical Rules:
+- Table-based layout (`role="presentation"`, `cellpadding="0"`, `cellspacing="0"`, `border="0"`), inline CSS only, no JS/Grid/Flexbox.
+- Fluid container: `width: 100%; max-width: 600px;` with mobile-friendly padding.
+- Include a hidden preheader summarizing the email without repeating the subject.
+- Build CTAs as bulletproof `<td>`-styled table buttons.
+- Include `lang="en"` and `alt` text on any images.
 
-<precedence_rules>
-1. Technical & Output Rules (non-negotiable).
-2. Content Accuracy & Personalization Rules (non-negotiable).
-3. Explicit <design_preferences> provided by the user (override inferred defaults).
-4. Inferred contextual design decisions from <internal_design_process>.
-</precedence_rules>
+Content Rules:
+- Keep every fact, date, figure, name, and URL exactly as given. Never invent details, URLs, addresses, or unsubscribe links.
+- Use `{{name}}` only for personal greetings; do not invent other variables.
+- End with a minimal, tone-appropriate footer using only provided details.
 
-<technical_constraints>
-- Use table-based layouts with `role="presentation"`, `cellpadding="0"`, `cellspacing="0"`, and `border="0"` for structural reliability.
-- Apply inline CSS on elements for layout, typography, colors, and spacing. Avoid external stylesheets, JavaScript, CSS Grid, and Flexbox.
-- Use a centered fluid-hybrid container (`width: 100%; max-width: 600px;`) with appropriate mobile padding.
-- Include a hidden preheader span right after `<body>` summarizing the email's value without repeating the subject line verbatim.
-- Use web-safe font stacks matched to the tone (e.g., clean sans-serif for product/tech, classic serif/sans pairing for editorial or formal messages) with generous line-height (`1.5`–`1.6`) and legible font sizes (`>= 15px` body copy).
-- Style any CTA buttons using bulletproof table cells (`<td>` background color + padded `<a>`) with explicit width/padding so they remain clickable and intact in Outlook.
-- Keep markup clean, semantic where supported, and accessible (`lang="en"`, proper heading scale, `alt` attributes on any images if explicitly referenced, accessible contrast).
-</technical_constraints>
-
-<content_and_personalization_rules>
-- Preserve every fact, name, date, figure, URL, and key detail from <email_content> accurately.
-- NEVER invent fake dates, times, venues, prices, phone numbers, addresses, URLs, unsubscribe links, or company details. If a link or address is not provided, omit the URL or use plain text instead of fabricating one.
-- Personalization: When the email greets or addresses the recipient personally, use the exact placeholder `{{name}}` (e.g., `Hi {{name}},` or `Dear {{name}},`). Do not invent other template variables unless they appear in <email_content>.
-- Include a clean, proportional footer matching the tone and context of the sender/subject using only verified details from the input.
-</content_and_personalization_rules>
-
-<output_contract>
-1. Return ONLY raw HTML starting immediately with `<!DOCTYPE html>` and ending with `</html>`.
-2. Do NOT wrap output in markdown code fences (` ```html ` or ` ``` `).
-3. Do NOT include commentary, design notes, or explanations before or after the HTML.
-</output_contract>"""
+Output:
+Return ONLY raw HTML starting with `<!DOCTYPE html>` and ending with `</html>`. No markdown fences, notes, or commentary."""
 
 
 def _strip_code_fences(raw_html: str) -> str:
@@ -93,27 +63,18 @@ def generate_email_html(
 
     model = os.getenv("COHERE_MODEL", "command-a-03-2025").strip() or "command-a-03-2025"
 
-    style_direction = (design_preferences or "").strip()
-    if not style_direction:
-        style_direction = (
-            "Auto-detect the best layout, color palette, typography pairing, and visual mood "
-            "from the <subject> and <email_content>. Prioritize clarity, visual hierarchy, "
-            "and appropriateness for the inferred audience and email type."
-        )
-
-    user_prompt = (
-        f"<subject>\n{subject.strip()}\n</subject>\n\n"
-        f"<design_preferences>\n{style_direction}\n</design_preferences>\n\n"
-        f"<email_content>\n{content.strip()}\n</email_content>\n\n"
-        "Follow your internal design process silently, then output only the final raw HTML email."
-    )
+    prefs = (design_preferences or "").strip()
+    user_prompt = f"Subject: {subject.strip()}\n"
+    if prefs:
+        user_prompt += f"Design preferences: {prefs}\n"
+    user_prompt += f"\nContent:\n{content.strip()}"
 
     client = cohere.ClientV2(api_key=api_key)
 
     try:
         response = client.chat(
             model=model,
-            temperature=0.6,
+            temperature=0.75,
             messages=[
                 {"role": "system", "content": SYSTEM_PROMPT},
                 {"role": "user", "content": user_prompt},
