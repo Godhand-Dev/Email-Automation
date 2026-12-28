@@ -2218,8 +2218,12 @@ textarea:focus,
 }
 
 .device-frame.mobile {
-  width: 391px;
-  max-width: 100%;
+  width: 411px;
+  min-width: 411px;
+  max-width: none;
+  flex: 0 0 411px;
+  margin-left: auto;
+  margin-right: auto;
   border-radius: 34px;
   padding: 8px;
   background: linear-gradient(160deg, #273247 0%, #0f172a 55%, #090e1a 100%);
@@ -2229,6 +2233,16 @@ textarea:focus,
     0 0 0 3px rgba(15, 23, 42, 0.95),
     0 0 0 4px rgba(255, 255, 255, 0.12),
     inset 0 1px 1px rgba(255, 255, 255, 0.28);
+}
+
+.iframe-stage.is-mobile {
+  justify-content: flex-start;
+  overflow: auto;
+}
+
+.device-frame.mobile .device-viewport {
+  height: 852px;
+  flex: 0 0 852px;
 }
 
 .device-chrome {
@@ -2511,6 +2525,39 @@ textarea:focus,
   height: 4px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.28);
+}
+
+.preview-card:fullscreen {
+  z-index: 1000;
+  width: 100vw;
+  height: 100vh;
+  max-height: 100vh;
+  overflow: hidden;
+  border-radius: 0;
+  transform: none !important;
+  animation: none;
+}
+
+.preview-card:fullscreen .card-inner {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.preview-card:fullscreen .iframe-stage {
+  flex: 1;
+  min-height: 0;
+}
+
+.preview-card:fullscreen .device-frame {
+  height: 100%;
+  transform: none;
+}
+
+.preview-card:fullscreen .device-viewport {
+  height: auto;
+  min-height: 0;
+  flex: 1;
 }
 
 /* =========================================================
