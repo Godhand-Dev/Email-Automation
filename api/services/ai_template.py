@@ -1,11 +1,12 @@
 import os
 import re
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any, Dict, List, Optional
 
 import cohere
 
 
-SYSTEM_PROMPT = """You are an expert HTML email developer. Create a responsive, accessible, table-based HTML email uniquely tailored to the given subject and content. Never default to a generic centered card.
+BASE_SYSTEM_PROMPT = """You are an expert HTML email developer. Create a responsive, accessible, table-based HTML email uniquely tailored to the given subject, content, and requested visual archetype.
 
 Rules:
 - Match layout, palette, and hierarchy to the email type (transactional, event, alert, newsletter, promo, etc.).
@@ -15,8 +16,57 @@ Rules:
 - Hidden preheader that summarizes without repeating the subject.
 - CTAs as bulletproof <td> table buttons. lang="en" and alt text on images.
 - Keep every fact, name, date, figure, and URL exactly as given. Never invent details, links, or unsubscribe text.
-- Use {{name}} only for personalization. Minimal footer using only provided info.
+- Minimal footer using only provided info.
 - Return ONLY raw HTML from <!DOCTYPE html> to </html>. No markdown or commentary."""
+
+
+TEMPLATE_ARCHETYPES: List[Dict[str, str]] = [
+    {
+        "id": "editorial",
+        "name": "Modern Editorial",
+        "description": "Asymmetric masthead, crisp hierarchy, generous whitespace",
+        "style_prompt": (
+            "Design archetype: Modern Editorial. Use a crisp top accent rule, strong typographic hierarchy, "
+            "asymmetric header alignment, clean white canvas, subtle slate dividers, and refined whitespace."
+        ),
+    },
+    {
+        "id": "minimalist",
+        "name": "Minimalist Executive",
+        "description": "Clean monochrome card with a subtle accent bar",
+        "style_prompt": (
+            "Design archetype: Minimalist Executive. Ultra-clean light gray outer background, refined white "
+            "single-column layout, thin left or top accent bar, restrained neutral palette, understated elegance."
+        ),
+    },
+    {
+        "id": "bold",
+        "name": "Bold Vibrant",
+        "description": "High-contrast hero banner with prominent CTA",
+        "style_prompt": (
+            "Design archetype: Bold Vibrant. Use a deep rich hero header band (navy/indigo or complementary strong color), "
+            "high-contrast typography, energetic highlighted callout block, and a bold full-visibility CTA button."
+        ),
+    },
+    {
+        "id": "modular",
+        "name": "Card Grid",
+        "description": "Tinted backdrop with modular content sections",
+        "style_prompt": (
+            "Design archetype: Structured Card Grid. Soft tinted outer background with distinct rounded white "
+            "content modules separated by subtle spacing and light borders, structured rows for key details."
+        ),
+    },
+    {
+        "id": "classic",
+        "name": "Warm Classic",
+        "description": "Serif headings, warm tones, dignified sign-off",
+        "style_prompt": (
+            "Design archetype: Warm Classic. Use Georgia/serif headings paired with clean sans-serif body text, "
+            "warm ivory/cream outer backdrop, deep charcoal or burgundy/forest accent header, and a classic footer."
+        ),
+    },
+]
 
 
 def _strip_code_fences(raw_html: str) -> str:
@@ -31,6 +81,18 @@ def _strip_code_fences(raw_html: str) -> str:
     if match:
         cleaned = match.group(1)
     return cleaned.strip()
+
+
+def _strip_name_placeholders(html: str) -> str:
+    """Removes {{name}} tokens and cleans up dangling greeting punctuation."""
+    cleaned = re.sub(
+        r"\b(dear|hi|hello|greetings)\s+\{\{\s*name\s*\}\}\s*[,:!]?",
+        "",
+        html,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(r"\{\{\s*name\s*\}\}", "", cleaned, flags=re.IGNORECASE)
+    return cleaned
 
 
 def analyze_content(subject: str, content: str) -> Dict[str, Any]:
@@ -118,12 +180,28 @@ def _strip_invented_unsub(html: str) -> str:
     return cleaned
 
 
+def _build_system_prompt(include_recipient_name: bool) -> str:
+    if include_recipient_name:
+        personalization_rule = (
+            "- Include a natural personalized greeting at the top of the email body using exactly `{{name}}` "
+            "(for example: 'Dear {{name}},' or 'Hi {{name}},'). Do not invent any other name placeholder."
+        )
+    else:
+        personalization_rule = (
+            "- Do NOT include the recipient's name or any `{{name}}` placeholder anywhere in the email. "
+            "Start directly with the message content without addressing the recipient by name."
+        )
+    return f"{BASE_SYSTEM_PROMPT}\n{personalization_rule}"
+
+
 def generate_email_html(
     subject: str,
     content: str,
     design_preferences: Optional[str] = None,
     brand_colors: Optional[List[str]] = None,
     tone: Optional[str] = None,
+    include_recipient_name: bool = False,
+    style_variant: Optional[str] = None,
 ) -> str:
     api_key = os.getenv("COHERE_API_KEY", "").strip()
     if not api_key:
@@ -134,6 +212,10 @@ def generate_email_html(
     model = os.getenv("COHERE_MODEL", "command-a-03-2025").strip() or "command-a-03-2025"
     analysis = analyze_content(subject, content)
 
+    clean_content = content.strip()
+    if not include_recipient_name:
+        clean_content = re.sub(r"\{\{\s*name\s*\}\}", "", clean_content, flags=re.IGNORECASE).strip()
+
     prefs = (design_preferences or "").strip()
     user_prompt = (
         f"Subject: {subject.strip()}\n"
@@ -142,15 +224,17 @@ def generate_email_html(
         f"lists={analysis['has_list']}, numeric data={analysis['has_numbers']}, "
         f"~{analysis['length']} words\n"
     )
+    if style_variant:
+        user_prompt += f"{style_variant}\n"
     if prefs:
-        user_prompt += f"Design preferences: {prefs}\n"
+        user_prompt += f"Additional user design preferences: {prefs}\n"
     if brand_colors:
         user_prompt += f"Brand colors (primary first): {', '.join(brand_colors)}\n"
     if tone:
         user_prompt += f"Tone: {tone.strip()}\n"
-    user_prompt += f"\nContent:\n{content.strip()}"
+    user_prompt += f"\nContent:\n{clean_content}"
 
-    temperature = 0.55 if analysis["type"] in ("transactional", "alert") else 0.75
+    temperature = 0.55 if analysis["type"] in ("transactional", "alert") else 0.78
     client = cohere.ClientV2(api_key=api_key)
 
     try:
@@ -158,7 +242,7 @@ def generate_email_html(
             model=model,
             temperature=temperature,
             messages=[
-                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "system", "content": _build_system_prompt(include_recipient_name)},
                 {"role": "user", "content": user_prompt},
             ],
         )
@@ -183,6 +267,63 @@ def generate_email_html(
             "Cohere returned an empty or invalid HTML response. Please try regenerating."
         )
 
-    html = _ensure_preheader(html, content)
+    html = _ensure_preheader(html, clean_content)
     html = _strip_invented_unsub(html)
+    if not include_recipient_name:
+        html = _strip_name_placeholders(html)
     return html
+
+
+def generate_email_templates(
+    subject: str,
+    content: str,
+    design_preferences: Optional[str] = None,
+    brand_colors: Optional[List[str]] = None,
+    tone: Optional[str] = None,
+    include_recipient_name: bool = False,
+    count: int = 5,
+) -> List[Dict[str, str]]:
+    """Generates up to 5 distinct HTML email templates in parallel."""
+    selected_archetypes = TEMPLATE_ARCHETYPES[: max(1, min(count, len(TEMPLATE_ARCHETYPES)))]
+    results: Dict[int, Dict[str, str]] = {}
+    errors: List[str] = []
+
+    def _worker(idx: int, archetype: Dict[str, str]) -> Dict[str, str]:
+        html = generate_email_html(
+            subject=subject,
+            content=content,
+            design_preferences=design_preferences,
+            brand_colors=brand_colors,
+            tone=tone,
+            include_recipient_name=include_recipient_name,
+            style_variant=archetype["style_prompt"],
+        )
+        return {
+            "index": idx,
+            "id": archetype["id"],
+            "name": archetype["name"],
+            "description": archetype["description"],
+            "html": html,
+        }
+
+    with ThreadPoolExecutor(max_workers=len(selected_archetypes)) as executor:
+        futures = {
+            executor.submit(_worker, idx, archetype): idx
+            for idx, archetype in enumerate(selected_archetypes)
+        }
+        for future in as_completed(futures):
+            try:
+                item = future.result()
+                results[item["index"]] = {
+                    "id": item["id"],
+                    "name": item["name"],
+                    "description": item["description"],
+                    "html": item["html"],
+                }
+            except Exception as exc:
+                errors.append(str(exc))
+
+    ordered = [results[i] for i in sorted(results.keys())]
+    if not ordered:
+        raise RuntimeError(errors[0] if errors else "Failed to generate email templates.")
+    return ordered
