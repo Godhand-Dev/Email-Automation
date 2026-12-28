@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from starlette.middleware.sessions import SessionMiddleware
 
-from api.services.ai_template import generate_email_html
+from api.services.ai_template import generate_email_html, generate_email_templates
 from api.services.data_manager import is_valid_email, parse_recipients_file
 from api.services.mailer import send_batch_emails
 
@@ -154,6 +154,8 @@ class GenerateTemplateRequest(BaseModel):
     subject: str = Field(..., min_length=1, max_length=200)
     content: str = Field(..., min_length=5, max_length=15000)
     design_preferences: Optional[str] = Field(default="", max_length=2000)
+    include_recipient_name: bool = False
+    count: int = Field(default=5, ge=1, le=5)
 
 
 class RecipientItem(BaseModel):
@@ -170,6 +172,7 @@ class SendEmailsRequest(BaseModel):
     sender_name: Optional[str] = ""
     sender_password: Optional[str] = ""
     smtp_server: Optional[str] = ""
+    include_recipient_name: bool = False
 
 
 def _dedupe_recipients(items: List[RecipientItem]):
@@ -330,12 +333,30 @@ def generate_template_endpoint(payload: GenerateTemplateRequest):
             subject=payload.subject,
             content=payload.content,
             design_preferences=payload.design_preferences,
+            include_recipient_name=payload.include_recipient_name,
         )
     except RuntimeError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Template generation failed: {exc}") from exc
     return {"html": html}
+
+
+@app.post("/api/generate-templates")
+def generate_templates_endpoint(payload: GenerateTemplateRequest):
+    try:
+        templates = generate_email_templates(
+            subject=payload.subject,
+            content=payload.content,
+            design_preferences=payload.design_preferences,
+            include_recipient_name=payload.include_recipient_name,
+            count=payload.count,
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Template generation failed: {exc}") from exc
+    return {"templates": templates}
 
 
 # ---------------------------------------------------------
@@ -383,6 +404,7 @@ def send_emails_endpoint(request: Request, payload: SendEmailsRequest):
             sender_password=active_pw or None,
             sender_name=active_name,
             smtp_server=(payload.smtp_server or "").strip() or None,
+            include_recipient_name=payload.include_recipient_name,
         )
     except RuntimeError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
