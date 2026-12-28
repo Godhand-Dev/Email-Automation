@@ -279,10 +279,20 @@
 
             <label class="field-label" for="content-input">
               Email Body / Core Content
-              <span class="hint">(use <code>{{name}}</code> where you want personalization)</span>
+              <span class="hint" id="content-name-hint">(recipient names are excluded unless checked below)</span>
             </label>
             <textarea id="content-input" rows="7"
-              placeholder="Dear {{name}},&#10;&#10;We are excited to welcome you to our upcoming event..."></textarea>
+              placeholder="We are excited to welcome you to our upcoming event..."></textarea>
+
+            <label class="checkbox-row" for="include-name-checkbox">
+              <input type="checkbox" id="include-name-checkbox" />
+              <span class="checkbox-custom" aria-hidden="true"></span>
+              <span class="checkbox-text">
+                <strong>Include receiver's name</strong>
+                <span class="checkbox-sub">Automatically adds each recipient's name greeting — no need to type
+                  <code>{{name}}</code></span>
+              </span>
+            </label>
           </div>
         </div>
 
@@ -320,7 +330,7 @@
 
             <button type="button" id="generate-btn" class="btn btn-primary btn-full">
               <span class="spinner hidden" id="generate-spinner" aria-hidden="true"></span>
-              <span id="generate-btn-text">Generate Template with Cohere AI</span>
+              <span id="generate-btn-text">Generate 5 Templates with Cohere AI</span>
             </button>
           </div>
         </div>
@@ -352,8 +362,8 @@
                 </div>
                 <button type="button" id="preview-fullscreen-btn" class="btn btn-secondary btn-sm"
                   aria-label="Enter fullscreen preview" aria-pressed="false">
-                  <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor"
-                    stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7"
+                    stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M5.5 2.5h-3v3m8-3h3v3m0 5v3h-3m-5 0h-3v-3M2.5 5.5l4 4m7-4l-4 4" />
                   </svg>
                   Fullscreen
@@ -366,6 +376,20 @@
                   </svg>
                   <span>Regenerate</span>
                 </button>
+              </div>
+            </div>
+
+            <!-- 5 Generated Template Selector Strip -->
+            <div id="template-selector-wrapper" class="collapsible template-selector-wrapper" aria-hidden="true">
+              <div class="collapsible-inner">
+                <div class="collapsible-content">
+                  <div class="template-selector-header">
+                    <span class="template-selector-title">Choose a Template</span>
+                    <span class="template-selector-meta" id="template-selector-meta">0 templates</span>
+                  </div>
+                  <div id="template-selector" class="template-selector" role="radiogroup"
+                    aria-label="Generated email templates"></div>
+                </div>
               </div>
             </div>
 
@@ -394,8 +418,8 @@
                         <span class="skeleton-btn"></span>
                       </div>
                     </div>
-                    <p>Your generated HTML email will appear here.</p>
-                    <span>Enter a subject and content, then click <strong>Generate Template</strong>.</span>
+                    <p>Your generated HTML emails will appear here.</p>
+                    <span>Enter a subject and content, then click <strong>Generate 5 Templates</strong>.</span>
                   </div>
                   <iframe id="preview-iframe" class="preview-iframe" sandbox="allow-same-origin"
                     title="Email HTML Preview"></iframe>
