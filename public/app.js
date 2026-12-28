@@ -85,7 +85,10 @@ const el = {
   deviceToggle: document.querySelector(".device-toggle"),
   toggleIndicator: document.querySelector(".toggle-indicator"),
   toggleBtns: document.querySelectorAll(".device-toggle .toggle-btn"),
+  previewCard: document.querySelector(".preview-card"),
+  previewFullscreenBtn: document.getElementById("preview-fullscreen-btn"),
   deviceFrame: document.getElementById("device-frame"),
+  iframeStage: document.getElementById("iframe-stage"),
   previewAddressLabel: document.getElementById("preview-address-label"),
   viewportTag: document.getElementById("viewport-tag"),
   previewEmpty: document.getElementById("preview-empty"),
@@ -1306,10 +1309,19 @@ el.generateBtn.addEventListener("click", generateTemplate);
 el.regenerateBtn.addEventListener("click", generateTemplate);
 
 el.toggleBtns.forEach((btn) => {
-  btn.addEventListener("click", () => {
+  btn.addEventListener("click", async () => {
     const mode = btn.dataset.mode;
     const isMobile = mode === "mobile";
     const changed = el.deviceFrame.dataset.mode !== mode;
+
+    if (isMobile && document.fullscreenElement === el.previewCard) {
+      try {
+        await document.exitFullscreen();
+      } catch (err) {
+        showAlert(`Could not exit fullscreen preview: ${err.message}`);
+        return;
+      }
+    }
 
     el.toggleBtns.forEach((b) => {
       const active = b === btn;
@@ -1322,7 +1334,9 @@ el.toggleBtns.forEach((btn) => {
     el.deviceFrame.dataset.mode = mode;
     el.deviceFrame.classList.toggle("mobile", isMobile);
     el.previewIframe.classList.toggle("mobile", isMobile);
-    el.viewportTag.textContent = isMobile ? "375px" : "100%";
+    el.iframeStage.classList.toggle("is-mobile", isMobile);
+    el.previewFullscreenBtn.classList.toggle("hidden", isMobile);
+    el.viewportTag.textContent = isMobile ? "393 x 852" : "100%";
 
     if (changed && !prefersReducedMotion.matches) {
       el.deviceFrame.classList.remove("is-morphing");
@@ -1330,6 +1344,28 @@ el.toggleBtns.forEach((btn) => {
       el.deviceFrame.classList.add("is-morphing");
     }
   });
+});
+
+el.previewFullscreenBtn.addEventListener("click", async () => {
+  try {
+    if (document.fullscreenElement === el.previewCard) {
+      await document.exitFullscreen();
+    } else {
+      await el.previewCard.requestFullscreen();
+    }
+  } catch (err) {
+    showAlert(`Could not toggle fullscreen preview: ${err.message}`);
+  }
+});
+
+document.addEventListener("fullscreenchange", () => {
+  const isFullscreen = document.fullscreenElement === el.previewCard;
+  el.previewFullscreenBtn.setAttribute("aria-pressed", String(isFullscreen));
+  el.previewFullscreenBtn.setAttribute(
+    "aria-label",
+    isFullscreen ? "Exit fullscreen preview" : "Enter fullscreen preview",
+  );
+  el.previewFullscreenBtn.textContent = isFullscreen ? "Exit fullscreen" : "Fullscreen";
 });
 
 el.sendBtn.addEventListener("click", openModal);
