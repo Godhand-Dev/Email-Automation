@@ -79,18 +79,33 @@ def _strip_html_to_text(html: str) -> str:
     return text.strip() or "Please enable HTML to view this email."
 
 
-def render_merge_fields(html_template: str, recipient: Dict[str, Any]) -> str:
-    """Safely replaces {{name}}, {{email}}, and extra CSV merge fields."""
-    raw_name = (recipient.get("name") or "").strip()
-    display_name = html_lib.escape(raw_name.title() if raw_name else "Friend")
+def render_merge_fields(
+    html_template: str,
+    recipient: Dict[str, Any],
+    include_recipient_name: bool = False,
+) -> str:
+    """Safely handles {{name}}, {{email}}, and extra CSV merge fields."""
     safe_email = html_lib.escape(str(recipient.get("email", "")))
 
-    rendered = re.sub(
-        r"\{\{\s*name\s*\}\}",
-        lambda _: display_name,
-        html_template,
-        flags=re.IGNORECASE,
-    )
+    if include_recipient_name:
+        raw_name = (recipient.get("name") or "").strip()
+        display_name = html_lib.escape(raw_name.title() if raw_name else "Friend")
+        rendered = re.sub(
+            r"\{\{\s*name\s*\}\}",
+            lambda _: display_name,
+            html_template,
+            flags=re.IGNORECASE,
+        )
+    else:
+        # Remove greetings like "Dear {{name}}," and any bare {{name}} token
+        rendered = re.sub(
+            r"\b(dear|hi|hello|greetings)\s+\{\{\s*name\s*\}\}\s*[,:!]?",
+            "",
+            html_template,
+            flags=re.IGNORECASE,
+        )
+        rendered = re.sub(r"\{\{\s*name\s*\}\}", "", rendered, flags=re.IGNORECASE)
+
     rendered = re.sub(
         r"\{\{\s*email\s*\}\}",
         lambda _: safe_email,
@@ -130,6 +145,7 @@ def send_batch_via_gmail_api(
     sender_mail: str,
     access_token: str,
     sender_name: str = "",
+    include_recipient_name: bool = False,
 ) -> Dict[str, Any]:
     """Sends HTML emails using the authenticated user's Google OAuth token."""
     sent: List[str] = []
@@ -143,7 +159,11 @@ def send_batch_via_gmail_api(
     with httpx.Client(timeout=20.0) as client:
         for recipient in recipients:
             email = recipient["email"]
-            personalized_html = render_merge_fields(html_template, recipient)
+            personalized_html = render_merge_fields(
+                html_template,
+                recipient,
+                include_recipient_name=include_recipient_name,
+            )
             msg = build_email_message(
                 sender_mail=sender_mail,
                 sender_name=sender_name,
@@ -180,6 +200,7 @@ def send_batch_emails(
     sender_password: Optional[str] = None,
     sender_name: Optional[str] = None,
     smtp_server: Optional[str] = None,
+    include_recipient_name: bool = False,
 ) -> Dict[str, Any]:
     """Sends HTML emails via SMTP using per-request manual credentials or server defaults."""
     cfg = get_smtp_config()
@@ -222,7 +243,11 @@ def send_batch_emails(
     try:
         for idx, recipient in enumerate(recipients):
             email = recipient["email"]
-            personalized_html = render_merge_fields(html_template, recipient)
+            personalized_html = render_merge_fields(
+                html_template,
+                recipient,
+                include_recipient_name=include_recipient_name,
+            )
             msg = build_email_message(
                 sender_mail=active_mail,
                 sender_name=active_name,
