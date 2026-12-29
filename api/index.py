@@ -1,7 +1,9 @@
 import base64
+import binascii
 import hashlib
 import hmac
 import os
+import re
 import secrets
 from typing import Any, Dict, List, Optional
 
@@ -20,6 +22,16 @@ from api.services.mailer import send_batch_emails
 load_dotenv()
 
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024  # 5 MB
+MAX_ATTACHMENT_BYTES = 3 * 1024 * 1024
+MAX_ATTACHMENT_FILES = 5
+ATTACHMENT_TYPES = {
+    ".pdf": ("application/pdf", lambda data: data.startswith(b"%PDF-")),
+    ".jpg": ("image/jpeg", lambda data: data.startswith(b"\xff\xd8\xff")),
+    ".jpeg": ("image/jpeg", lambda data: data.startswith(b"\xff\xd8\xff")),
+    ".png": ("image/png", lambda data: data.startswith(b"\x89PNG\r\n\x1a\n")),
+    ".gif": ("image/gif", lambda data: data.startswith((b"GIF87a", b"GIF89a"))),
+    ".webp": ("image/webp", lambda data: data.startswith(b"RIFF") and data[8:12] == b"WEBP"),
+}
 MAX_RECIPIENTS_PER_REQUEST = int(os.getenv("MAX_RECIPIENTS_PER_REQUEST", "50"))
 
 FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:8000").strip().rstrip("/")
@@ -164,6 +176,12 @@ class RecipientItem(BaseModel):
     fields: Optional[Dict[str, Any]] = None
 
 
+class EmailAttachment(BaseModel):
+    filename: str = Field(..., min_length=1, max_length=255)
+    content_type: str = Field(..., min_length=1, max_length=100)
+    data: str = Field(..., min_length=1, max_length=4 * 1024 * 1024)
+
+
 class SendEmailsRequest(BaseModel):
     subject: str = Field(..., min_length=1, max_length=200)
     html_template: str = Field(..., min_length=10)
@@ -173,6 +191,7 @@ class SendEmailsRequest(BaseModel):
     sender_password: Optional[str] = ""
     smtp_server: Optional[str] = ""
     include_recipient_name: bool = False
+    attachments: List[EmailAttachment] = Field(default_factory=list, max_length=MAX_ATTACHMENT_FILES)
 
 
 def _dedupe_recipients(items: List[RecipientItem]):
@@ -193,6 +212,47 @@ def _dedupe_recipients(items: List[RecipientItem]):
             "fields": item.fields or {},
         })
     return clean, invalid
+
+
+def _decode_email_attachments(items: List[EmailAttachment]) -> List[Dict[str, Any]]:
+    attachments = []
+    total_bytes = 0
+
+    for item in items:
+        filename = re.split(r"[\\/]", item.filename.strip())[-1]
+        extension = os.path.splitext(filename)[1].lower()
+        attachment_type = ATTACHMENT_TYPES.get(extension)
+        if (
+            not filename
+            or filename in {".", ".."}
+            or any(ord(char) < 32 or ord(char) == 127 for char in filename)
+            or attachment_type is None
+        ):
+            raise HTTPException(status_code=400, detail="Attachments must be PDF, JPEG, PNG, GIF, or WebP files.")
+
+        expected_type, signature_matches = attachment_type
+        if item.content_type != expected_type:
+            raise HTTPException(status_code=400, detail=f"Unsupported content type for {filename}.")
+
+        try:
+            content = base64.b64decode(item.data, validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid attachment encoding for {filename}.") from exc
+
+        if not content or not signature_matches(content):
+            raise HTTPException(status_code=400, detail=f"File contents do not match the type of {filename}.")
+
+        total_bytes += len(content)
+        if total_bytes > MAX_ATTACHMENT_BYTES:
+            raise HTTPException(status_code=413, detail="Attachments cannot exceed 3 MB total.")
+
+        attachments.append({
+            "filename": filename,
+            "content_type": expected_type,
+            "content": content,
+        })
+
+    return attachments
 
 
 # ---------------------------------------------------------
@@ -364,6 +424,7 @@ def generate_templates_endpoint(payload: GenerateTemplateRequest):
 # ---------------------------------------------------------
 @app.post("/api/send-emails")
 def send_emails_endpoint(request: Request, payload: SendEmailsRequest):
+    attachments = _decode_email_attachments(payload.attachments)
     clean_recipients, invalid_emails = _dedupe_recipients(payload.recipients)
     if not clean_recipients:
         raise HTTPException(status_code=400, detail="No valid recipients provided.")
@@ -405,6 +466,7 @@ def send_emails_endpoint(request: Request, payload: SendEmailsRequest):
             sender_name=active_name,
             smtp_server=(payload.smtp_server or "").strip() or None,
             include_recipient_name=payload.include_recipient_name,
+            attachments=attachments,
         )
     except RuntimeError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
@@ -432,6 +494,11 @@ def _publish_qstash_chunk(job_id: str):
 
 @app.post("/api/campaigns", status_code=202)
 def create_async_campaign(request: Request, payload: SendEmailsRequest):
+    if payload.attachments:
+        raise HTTPException(
+            status_code=400,
+            detail="Attachments are not supported for queued campaigns yet. Use the regular send workflow.",
+        )
     clean_recipients, invalid_emails = _dedupe_recipients(payload.recipients)
     if not clean_recipients:
         raise HTTPException(status_code=400, detail="No valid recipients provided.")
