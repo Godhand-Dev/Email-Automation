@@ -165,7 +165,7 @@ class LoginRequest(BaseModel):
 class GenerateTemplateRequest(BaseModel):
     subject: str = Field(..., min_length=1, max_length=200)
     content: str = Field(..., min_length=5, max_length=15000)
-    design_preferences: Optional[str] = Field(default="", max_length=2000)
+    design_preferences: Optional[str] = Field(default="", max_length=15000)
     include_recipient_name: bool = False
     count: int = Field(default=5, ge=1, le=5)
 
