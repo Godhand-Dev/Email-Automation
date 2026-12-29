@@ -1215,6 +1215,54 @@ textarea:focus,
   color: var(--text-soft);
 }
 
+.design-section-grid {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.design-section {
+  padding: 13px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.design-section h3 {
+  margin: 0 0 8px;
+  color: var(--text);
+  font-family: var(--font-display);
+  font-size: 0.9rem;
+}
+
+.design-section .field-label {
+  margin-top: 8px;
+}
+
+.design-image-picker {
+  display: grid;
+  justify-items: start;
+  gap: 7px;
+  margin-top: 10px;
+}
+
+.design-image-list {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.design-image-list:empty {
+  display: none;
+}
+
+.build-design-prompt-btn {
+  margin: 8px 0 12px;
+}
+
 .attachment-picker {
   margin: 0 0 14px;
   padding: 12px;
