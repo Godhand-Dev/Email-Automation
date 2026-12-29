@@ -324,6 +324,9 @@ def generate_email_templates(
                 errors.append(str(exc))
 
     ordered = [results[i] for i in sorted(results.keys())]
-    if not ordered:
-        raise RuntimeError(errors[0] if errors else "Failed to generate email templates.")
+    if len(ordered) != len(selected_archetypes):
+        detail = errors[0] if errors else "One or more template generations failed."
+        raise RuntimeError(
+            f"Could not generate all {len(selected_archetypes)} email templates: {detail}"
+        )
     return ordered
