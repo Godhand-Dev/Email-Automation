@@ -20,6 +20,16 @@ const NAME_HEADER_CANDIDATES = [
   "display name",
 ];
 const MAX_PREVIEW_ROWS = 8;
+const MAX_ATTACHMENT_FILES = 5;
+const MAX_ATTACHMENT_BYTES = 3 * 1024 * 1024;
+const ATTACHMENT_TYPES = {
+  ".pdf": "application/pdf",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".png": "image/png",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+};
 
 const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 const supportsFinePointer = window.matchMedia("(hover: hover) and (pointer: fine)");
@@ -44,6 +54,7 @@ const state = {
   failedRecipients: [],   // [{ email, name, fields, error }]
   deliveredEmails: [],    // string[]
   isSending: false,
+  attachments: [],
 };
 
 // DOM References
@@ -109,6 +120,9 @@ const el = {
   senderEmailInput: document.getElementById("sender-email-input"),
   senderNameInput: document.getElementById("sender-name-input"),
   senderPasswordInput: document.getElementById("sender-password-input"),
+  attachmentAddBtn: document.getElementById("attachment-add-btn"),
+  attachmentInput: document.getElementById("attachment-input"),
+  attachmentList: document.getElementById("attachment-list"),
   sendProgressWrapper: document.getElementById("send-progress-wrapper"),
   sendProgressLabel: document.getElementById("send-progress-label"),
   sendProgressPct: document.getElementById("send-progress-pct"),
@@ -167,6 +181,47 @@ function escapeHtml(str) {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
+}
+
+function formatFileSize(bytes) {
+  return bytes < 1024 * 1024
+    ? `${Math.max(1, Math.round(bytes / 1024))} KB`
+    : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function renderAttachments() {
+  el.attachmentList.innerHTML = state.attachments
+    .map(
+      ({ file }, index) =>
+        `<li class="attachment-item">
+          <span class="attachment-item-name">${escapeHtml(file.name)} · ${formatFileSize(file.size)}</span>
+          <button type="button" class="attachment-remove-btn" data-attachment-index="${index}"
+            aria-label="Remove ${escapeHtml(file.name)}">&times;</button>
+        </li>`,
+    )
+    .join("");
+}
+
+function fileToBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.addEventListener("load", () => {
+      if (typeof reader.result !== "string") {
+        reject(new Error(`Could not read ${file.name}.`));
+        return;
+      }
+      const base64 = reader.result.split(",")[1];
+      if (!base64) {
+        reject(new Error(`Could not encode ${file.name}.`));
+        return;
+      }
+      resolve(base64);
+    });
+    reader.addEventListener("error", () => {
+      reject(reader.error || new Error(`Could not read ${file.name}.`));
+    });
+    reader.readAsDataURL(file);
+  });
 }
 
 function updatePreviewAddress() {
@@ -242,8 +297,11 @@ function openModal() {
   const count = getMergedRecipients().length;
   const subject = el.subjectInput.value.trim();
   const senderLabel = state.authUser?.email || el.senderEmailInput?.value.trim() || "your configured sender email";
+  const attachmentLabel = state.attachments.length
+    ? ` with ${state.attachments.length} attachment(s)`
+    : "";
   el.modalBody.textContent =
-    `You are about to send "${subject}" from ${senderLabel} to ${count} unique recipient(s). Continue?`;
+    `You are about to send "${subject}" from ${senderLabel} to ${count} unique recipient(s)${attachmentLabel}. Continue?`;
   el.confirmModal.classList.add("is-open");
   el.confirmModal.setAttribute("aria-hidden", "false");
   requestAnimationFrame(() => el.modalConfirmBtn.focus({ preventScroll: true }));
@@ -977,6 +1035,20 @@ async function executeSendEmails(overrideRecipients = null) {
     return;
   }
 
+  let attachments;
+  try {
+    attachments = await Promise.all(
+      state.attachments.map(async ({ file, contentType }) => ({
+        filename: file.name,
+        content_type: contentType,
+        data: await fileToBase64(file),
+      })),
+    );
+  } catch (err) {
+    showAlert(`Could not prepare attachments: ${err.message}`);
+    return;
+  }
+
   const chunks = chunkArray(targets, state.maxPerRequest || 50);
   if (!isRetry) {
     state.deliveredEmails = [];
@@ -1014,6 +1086,7 @@ async function executeSendEmails(overrideRecipients = null) {
             sender_name: el.senderNameInput?.value.trim() || state.authUser?.name || "",
             sender_password: el.senderPasswordInput?.value || state.authUser?.app_password || "",
             include_recipient_name: Boolean(el.includeNameCheckbox?.checked),
+            attachments,
           }),
         });
         const data = await res.json();
@@ -1212,6 +1285,56 @@ el.dropZone.addEventListener("keydown", (e) => {
   }
 });
 el.fileInput.addEventListener("change", (e) => handleFileUpload(e.target.files[0]));
+
+el.attachmentAddBtn.addEventListener("click", () => el.attachmentInput.click());
+
+el.attachmentInput.addEventListener("change", (e) => {
+  const selectedFiles = Array.from(e.target.files || []);
+  e.target.value = "";
+  if (!selectedFiles.length) return;
+
+  const additions = [];
+  const errors = [];
+  let totalBytes = state.attachments.reduce((sum, item) => sum + item.file.size, 0);
+  let fileCount = state.attachments.length;
+
+  for (const file of selectedFiles) {
+    const extension = file.name.slice(file.name.lastIndexOf(".")).toLowerCase();
+    const contentType = ATTACHMENT_TYPES[extension];
+    if (!contentType || (file.type && file.type !== contentType)) {
+      errors.push(`${file.name}: unsupported file type.`);
+      continue;
+    }
+    if (fileCount >= MAX_ATTACHMENT_FILES) {
+      errors.push(`${file.name}: the limit is ${MAX_ATTACHMENT_FILES} files.`);
+      continue;
+    }
+    if (file.size === 0) {
+      errors.push(`${file.name}: the file is empty.`);
+      continue;
+    }
+    if (totalBytes + file.size > MAX_ATTACHMENT_BYTES) {
+      errors.push(`${file.name}: attachments cannot exceed 3 MB total.`);
+      continue;
+    }
+
+    additions.push({ file, contentType });
+    totalBytes += file.size;
+    fileCount += 1;
+  }
+
+  state.attachments.push(...additions);
+  renderAttachments();
+  if (errors.length) showAlert(errors.join(" "));
+  else clearAlert();
+});
+
+el.attachmentList.addEventListener("click", (e) => {
+  const removeButton = e.target.closest("[data-attachment-index]");
+  if (!removeButton) return;
+  state.attachments.splice(Number(removeButton.dataset.attachmentIndex), 1);
+  renderAttachments();
+});
 
 ["dragenter", "dragover"].forEach((evt) => {
   el.dropZone.addEventListener(evt, (e) => {
