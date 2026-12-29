@@ -106,7 +106,6 @@
       <section class="panel-stack" aria-label="Campaign setup">
         <!-- 1. Recipients -->
         <div class="card tilt-card entrance-card" style="--stagger: 0;">
-          <div class="card-glow" aria-hidden="true"></div>
           <div class="card-inner">
             <div class="card-header">
               <div class="title-group">
@@ -268,7 +267,6 @@
 
         <!-- 2. Email Content -->
         <div class="card tilt-card entrance-card" style="--stagger: 1;">
-          <div class="card-glow" aria-hidden="true"></div>
           <div class="card-inner">
             <div class="card-header">
               <div class="title-group">
@@ -298,7 +296,6 @@
 
         <!-- 3. Template Design -->
         <div class="card tilt-card entrance-card" style="--stagger: 2;">
-          <div class="card-glow" aria-hidden="true"></div>
           <div class="card-inner">
             <div class="card-header">
               <div class="title-group">
@@ -316,16 +313,6 @@
             <div class="design-section-grid">
               <section class="design-section" aria-labelledby="header-design-title">
                 <h3 id="header-design-title">Header</h3>
-                <label class="field-label" for="header-design-input">Content or instructions</label>
-                <textarea id="header-design-input" rows="2"
-                  placeholder="e.g., Welcome headline and brand name"></textarea>
-                <label class="field-label" for="header-design-style">Header style</label>
-                <select id="header-design-style" class="glass-select">
-                  <option value="">No preference</option>
-                  <option value="Minimal masthead">Minimal masthead</option>
-                  <option value="Bold banner">Bold banner</option>
-                  <option value="Centered logo and title">Centered logo and title</option>
-                </select>
               </section>
 
               <section class="design-section" aria-labelledby="body-design-title">
@@ -333,48 +320,52 @@
                 <label class="field-label" for="body-design-input">Content or instructions</label>
                 <textarea id="body-design-input" rows="2"
                   placeholder="e.g., Main message, key details, and call to action"></textarea>
-                <label class="field-label" for="body-design-style">Body layout</label>
-                <select id="body-design-style" class="glass-select">
-                  <option value="">No preference</option>
-                  <option value="Single-column layout">Single column</option>
-                  <option value="Feature-led layout with a prominent hero">Feature-led</option>
-                  <option value="Modular cards for separate content sections">Modular cards</option>
-                  <option value="Editorial layout with clear headings">Editorial</option>
-                </select>
                 <div class="design-image-picker">
                   <button type="button" id="body-image-btn" class="btn btn-secondary btn-sm">
-                    Attach body images
+                    Attach body images or PDF
                   </button>
-                  <input type="file" id="body-image-input" accept="image/*" multiple hidden />
+                  <input type="file" id="body-image-input"
+                    accept=".pdf,.jpg,.jpeg,.png,.gif,.webp,application/pdf,image/jpeg,image/png,image/gif,image/webp"
+                    multiple hidden />
                   <ul id="body-image-list" class="design-image-list" aria-live="polite"></ul>
+                  <label class="checkbox-row body-image-position" for="body-image-above-checkbox">
+                    <input type="checkbox" id="body-image-above-checkbox" />
+                    <span class="checkbox-custom" aria-hidden="true"></span>
+                    <span class="checkbox-text">Place body attachments above email content</span>
+                  </label>
+                  <span class="helper-text">When unchecked, body attachments appear after the email content.</span>
+                  <label class="field-label" for="body-image-alignment">Body image alignment</label>
+                  <select id="body-image-alignment" class="glass-select">
+                    <option value="left">Left</option>
+                    <option value="center" selected>Centre</option>
+                    <option value="right">Right</option>
+                  </select>
                 </div>
               </section>
 
               <section class="design-section" aria-labelledby="footer-design-title">
                 <h3 id="footer-design-title">Footer</h3>
-                <label class="field-label" for="footer-design-input">Content or instructions</label>
-                <textarea id="footer-design-input" rows="2"
-                  placeholder="e.g., Sign-off and contact details to include"></textarea>
-                <label class="field-label" for="footer-design-style">Footer style</label>
-                <select id="footer-design-style" class="glass-select">
-                  <option value="">No preference</option>
-                  <option value="Simple sign-off">Simple sign-off</option>
-                  <option value="Compact contact information">Compact contact information</option>
-                  <option value="Subtle bordered footer">Subtle bordered footer</option>
-                </select>
                 <div class="design-image-picker">
                   <button type="button" id="footer-image-btn" class="btn btn-secondary btn-sm">
                     Attach footer images
                   </button>
-                  <input type="file" id="footer-image-input" accept="image/*" multiple hidden />
+                  <input type="file" id="footer-image-input"
+                    accept=".jpg,.jpeg,.png,.gif,.webp,image/jpeg,image/png,image/gif,image/webp"
+                    multiple hidden />
                   <ul id="footer-image-list" class="design-image-list" aria-live="polite"></ul>
+                  <label class="field-label" for="footer-image-alignment">Footer image alignment</label>
+                  <select id="footer-image-alignment" class="glass-select">
+                    <option value="left">Left</option>
+                    <option value="center" selected>Centre</option>
+                    <option value="right">Right</option>
+                  </select>
                 </div>
               </section>
             </div>
 
             <label class="field-label" for="design-chat-input">Design chatbox</label>
             <textarea id="design-chat-input" rows="5"
-              placeholder="Describe the email you want, or build a prompt from the Header, Body, and Footer sections above."></textarea>
+              placeholder="Describe the entire email template you want, or build a prompt from the sections above."></textarea>
             <button type="button" id="build-design-prompt-btn" class="btn btn-secondary btn-sm build-design-prompt-btn">
               Build prompt from sections
             </button>
@@ -402,7 +393,6 @@
       <section class="panel-stack sticky-column" aria-label="Preview and send">
         <!-- 4. Live Preview -->
         <div class="card preview-card tilt-card entrance-card" style="--stagger: 3;">
-          <div class="card-glow" aria-hidden="true"></div>
           <div class="card-inner">
             <div class="card-header preview-header">
               <div class="title-group">
@@ -446,11 +436,11 @@
               <div class="collapsible-inner">
                 <div class="collapsible-content">
                   <div class="template-selector-header">
-                    <span class="template-selector-title">Choose a Template</span>
+                    <span class="template-selector-title">Generated Designs</span>
                     <span class="template-selector-meta" id="template-selector-meta">0 templates</span>
                   </div>
                   <div id="template-selector" class="template-selector" role="radiogroup"
-                    aria-label="Generated email templates"></div>
+                    aria-label="Generated email designs"></div>
                 </div>
               </div>
             </div>
@@ -495,7 +485,6 @@
 
         <!-- 5. Send Controls & Summary -->
         <div class="card tilt-card entrance-card" style="--stagger: 4;">
-          <div class="card-glow" aria-hidden="true"></div>
           <div class="card-inner">
             <div class="card-header">
               <div class="title-group">
@@ -528,7 +517,7 @@
               <div class="attachment-picker-heading">
                 <div>
                   <span class="field-label">Attachments</span>
-                  <span class="attachment-help">Images and PDFs · up to 5 files, 3 MB total</span>
+                  <span class="attachment-help">Images and PDFs · up to 5 files, 3 MB total, including Body PDFs</span>
                 </div>
                 <button type="button" id="attachment-add-btn" class="btn btn-secondary btn-sm attachment-add-btn">
                   <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor"
