@@ -462,6 +462,26 @@
               </div>
             </div>
 
+            <div class="attachment-picker">
+              <div class="attachment-picker-heading">
+                <div>
+                  <span class="field-label">Attachments</span>
+                  <span class="attachment-help">Images and PDFs · up to 5 files, 3 MB total</span>
+                </div>
+                <button type="button" id="attachment-add-btn" class="btn btn-secondary btn-sm attachment-add-btn">
+                  <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor"
+                    stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M8 2.5v11M2.5 8h11" />
+                  </svg>
+                  Add files
+                </button>
+                <input type="file" id="attachment-input" accept=".pdf,.jpg,.jpeg,.png,.gif,.webp"
+                  multiple hidden />
+              </div>
+              <ul id="attachment-list" class="attachment-list" aria-live="polite"></ul>
+              <p class="attachment-preview-note">PDF previews are available in supported email apps, including Gmail.</p>
+            </div>
+
             <!-- Live Chunk Progress Bar -->
             <div id="send-progress-wrapper" class="collapsible" aria-hidden="true" style="margin-bottom: 12px;">
               <div class="collapsible-inner">
