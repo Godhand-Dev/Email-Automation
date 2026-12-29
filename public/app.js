@@ -33,9 +33,6 @@ const ATTACHMENT_TYPES = {
   ".webp": "image/webp",
 };
 
-const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
-const supportsFinePointer = window.matchMedia("(hover: hover) and (pointer: fine)");
-
 const state = {
   fileName: "",
   parsedColumns: [],      // string[]
@@ -101,21 +98,17 @@ const el = {
   buildDesignPromptBtn: document.getElementById("build-design-prompt-btn"),
   bodyImageList: document.getElementById("body-image-list"),
   footerImageList: document.getElementById("footer-image-list"),
+  bodyImageAboveCheckbox: document.getElementById("body-image-above-checkbox"),
+  bodyImageAlignment: document.getElementById("body-image-alignment"),
+  footerImageAlignment: document.getElementById("footer-image-alignment"),
   designSections: {
-    header: {
-      input: document.getElementById("header-design-input"),
-      style: document.getElementById("header-design-style"),
-    },
     body: {
       input: document.getElementById("body-design-input"),
-      style: document.getElementById("body-design-style"),
       imageButton: document.getElementById("body-image-btn"),
       imageInput: document.getElementById("body-image-input"),
       imageList: document.getElementById("body-image-list"),
     },
     footer: {
-      input: document.getElementById("footer-design-input"),
-      style: document.getElementById("footer-design-style"),
       imageButton: document.getElementById("footer-image-btn"),
       imageInput: document.getElementById("footer-image-input"),
       imageList: document.getElementById("footer-image-list"),
@@ -165,8 +158,6 @@ const el = {
   modalBody: document.getElementById("modal-body"),
   modalCancelBtn: document.getElementById("modal-cancel-btn"),
   modalConfirmBtn: document.getElementById("modal-confirm-btn"),
-  tiltCards: document.querySelectorAll(".tilt-card"),
-
   appSidebar: document.getElementById("app-sidebar"),
   sidebarToggleBtn: document.getElementById("sidebar-toggle-btn"),
   themeToggleBtn: document.getElementById("theme-toggle-btn"),
@@ -234,18 +225,8 @@ function buildSectionPrompt() {
   const sections = Object.entries(el.designSections)
     .map(([sectionName, section]) => {
       const details = [];
-      const instructions = section.input.value.trim();
-      const style = section.style.value.trim();
+      const instructions = section.input?.value.trim() || "";
       if (instructions) details.push(`- Content or instructions: ${instructions}`);
-      if (style) details.push(`- Selected style: ${style}`);
-
-      const images = state.designImages[sectionName] || [];
-      if (images.length) {
-        const imageNames = images
-          .map(({ file }) => `${file.name} (${file.type || "image"})`)
-          .join(", ");
-        details.push(`- Attached image references: ${imageNames}`);
-      }
 
       return details.length
         ? `${sectionName[0].toUpperCase()}${sectionName.slice(1)}:\n${details.join("\n")}`
@@ -316,6 +297,95 @@ function fileToBase64(file) {
   });
 }
 
+function fileToDataUrl(file, contentType = file.type) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.addEventListener("load", () => {
+      if (typeof reader.result !== "string" || !reader.result.startsWith("data:")) {
+        reject(new Error(`Could not encode ${file.name}.`));
+        return;
+      }
+      resolve(reader.result);
+    });
+    reader.addEventListener("error", () => {
+      reject(reader.error || new Error(`Could not read ${file.name}.`));
+    });
+    reader.readAsDataURL(new Blob([file], { type: contentType }));
+  });
+}
+
+function createDesignAssetBlock(document, asset, alignment) {
+  const table = document.createElement("table");
+  table.setAttribute("role", "presentation");
+  table.setAttribute("width", "100%");
+  table.setAttribute("cellpadding", "0");
+  table.setAttribute("cellspacing", "0");
+  table.setAttribute("border", "0");
+
+  const row = table.insertRow();
+  const cell = row.insertCell();
+  cell.setAttribute("align", alignment);
+  cell.style.cssText = "padding:12px 20px;text-align:" + alignment + ";";
+
+  if (asset.contentType === "application/pdf") {
+    const card = document.createElement("table");
+    card.setAttribute("role", "presentation");
+    card.setAttribute("cellpadding", "0");
+    card.setAttribute("cellspacing", "0");
+    card.setAttribute("border", "0");
+    const cardCell = card.insertRow().insertCell();
+    cardCell.textContent = `PDF attachment · ${asset.file.name}`;
+    cardCell.style.cssText =
+      "padding:12px 16px;border:1px solid #d1d5db;border-radius:8px;background:#f8fafc;" +
+      "color:#334155;font:14px Arial,sans-serif;";
+    cell.appendChild(card);
+  } else {
+    const image = document.createElement("img");
+    image.src = asset.dataUrl;
+    image.alt = asset.file.name;
+    image.style.cssText = "display:inline-block;max-width:100%;height:auto;border:0;";
+    cell.appendChild(image);
+  }
+
+  return table;
+}
+
+function createPreviewHtml(html) {
+  const bodyImages = state.designImages.body;
+  const footerImages = state.designImages.footer;
+  if (!bodyImages.length && !footerImages.length) return html;
+
+  const parsed = new DOMParser().parseFromString(html, "text/html");
+  const body = parsed.body;
+  if (el.bodyImageAboveCheckbox.checked && bodyImages.length) {
+    let contentStart = body.firstElementChild;
+    while (contentStart) {
+      const style = contentStart.getAttribute("style") || "";
+      const className = typeof contentStart.className === "string" ? contentStart.className : "";
+      if (!/display\s*:\s*none|max-height\s*:\s*0/i.test(style) && !/preheader/i.test(className)) break;
+      contentStart = contentStart.nextElementSibling;
+    }
+
+    bodyImages.forEach((asset) => {
+      body.insertBefore(
+        createDesignAssetBlock(parsed, asset, el.bodyImageAlignment.value),
+        contentStart,
+      );
+    });
+  }
+
+  if (!el.bodyImageAboveCheckbox.checked) {
+    bodyImages.forEach((asset) => {
+      body.appendChild(createDesignAssetBlock(parsed, asset, el.bodyImageAlignment.value));
+    });
+  }
+  footerImages.forEach((asset) => {
+    body.appendChild(createDesignAssetBlock(parsed, asset, el.footerImageAlignment.value));
+  });
+
+  return `<!DOCTYPE html>${parsed.documentElement.outerHTML}`;
+}
+
 function updatePreviewAddress() {
   const subject = el.subjectInput.value.trim();
   el.previewAddressLabel.textContent = subject
@@ -328,8 +398,8 @@ function selectTemplate(index) {
   if (!chosen) return;
 
   state.selectedTemplateIndex = index;
-  state.generatedHtml = chosen.html;
-  el.previewIframe.srcdoc = chosen.html;
+  state.generatedHtml = createPreviewHtml(chosen.html);
+  el.previewIframe.srcdoc = state.generatedHtml;
   el.previewEmpty.classList.add("is-hidden");
   el.previewIframe.classList.add("is-visible");
 
@@ -340,6 +410,12 @@ function selectTemplate(index) {
   });
 
   updateSendButtonState();
+}
+
+function refreshSelectedTemplatePreview() {
+  if (state.selectedTemplateIndex >= 0) {
+    selectTemplate(state.selectedTemplateIndex);
+  }
 }
 
 function renderTemplateSelector() {
@@ -357,18 +433,16 @@ function renderTemplateSelector() {
 
   el.templateSelector.innerHTML = state.templates
     .map(
-      (tpl, idx) => `
+      (_, idx) => `
         <button
           type="button"
           class="template-option${idx === state.selectedTemplateIndex ? " is-selected" : ""}"
           role="radio"
           aria-checked="${idx === state.selectedTemplateIndex}"
           data-template-index="${idx}"
-          title="${escapeHtml(tpl.description || tpl.name)}"
+          title="Template ${idx + 1}"
         >
-          <span class="template-option-num">#${idx + 1}</span>
-          <span class="template-option-name">${escapeHtml(tpl.name)}</span>
-          <span class="template-option-desc">${escapeHtml(tpl.description || "")}</span>
+          <span class="template-option-name">Template ${idx + 1}</span>
         </button>`
     )
     .join("");
@@ -702,15 +776,8 @@ function updateSendButtonState() {
 
 function renderRecipients() {
   const merged = getMergedRecipients(true);
-  const prevText = el.totalUniqueBadge.textContent;
   const nextText = `${merged.length} unique`;
   el.totalUniqueBadge.textContent = nextText;
-
-  if (prevText !== nextText && !prefersReducedMotion.matches) {
-    el.totalUniqueBadge.classList.remove("pulse");
-    void el.totalUniqueBadge.offsetWidth;
-    el.totalUniqueBadge.classList.add("pulse");
-  }
 
   el.mergedCount.textContent = merged.length;
 
@@ -1142,10 +1209,22 @@ async function executeSendEmails(overrideRecipients = null) {
     return;
   }
 
+  const bodyPdfAttachments = state.designImages.body.filter(
+    (asset) => asset.contentType === "application/pdf",
+  );
+  const emailAttachments = [...state.attachments, ...bodyPdfAttachments];
+  const attachmentBytes = emailAttachments.reduce((sum, item) => sum + item.file.size, 0);
+  if (emailAttachments.length > MAX_ATTACHMENT_FILES || attachmentBytes > MAX_ATTACHMENT_BYTES) {
+    showAlert(
+      `Email attachments, including Body PDFs, must stay within ${MAX_ATTACHMENT_FILES} files and 3 MB total.`,
+    );
+    return;
+  }
+
   let attachments;
   try {
     attachments = await Promise.all(
-      state.attachments.map(async ({ file, contentType }) => ({
+      emailAttachments.map(async ({ file, contentType }) => ({
         filename: file.name,
         content_type: contentType,
         data: await fileToBase64(file),
@@ -1288,68 +1367,6 @@ async function checkServerHealth() {
   }
 }
 
-/* =========================================================
-   Subtle 3D Tilt & Cursor Specular Spotlight
-   ========================================================= */
-function init3DCardTilt() {
-  const MAX_TILT = 2.1;
-
-  el.tiltCards.forEach((card) => {
-    let rafId = null;
-
-    const resetTilt = () => {
-      card.classList.remove("is-tilting");
-      card.style.setProperty("--rx", "0deg");
-      card.style.setProperty("--ry", "0deg");
-      card.style.setProperty("--tz", "0px");
-      card.style.setProperty("--glow-opacity", "0");
-    };
-
-    card.addEventListener("pointermove", (e) => {
-      if (prefersReducedMotion.matches || !supportsFinePointer.matches) return;
-      if (e.pointerType !== "mouse") return;
-
-      const rect = card.getBoundingClientRect();
-      const px = (e.clientX - rect.left) / rect.width;
-      const py = (e.clientY - rect.top) / rect.height;
-
-      const isEditing = card.contains(document.activeElement) &&
-        /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || "");
-      const strength = isEditing ? MAX_TILT * 0.35 : MAX_TILT;
-
-      if (rafId) cancelAnimationFrame(rafId);
-      rafId = requestAnimationFrame(() => {
-        const rotateY = (px - 0.5) * strength * 2;
-        const rotateX = (0.5 - py) * strength * 2;
-        card.classList.add("is-tilting");
-        card.style.setProperty("--rx", `${rotateX.toFixed(2)}deg`);
-        card.style.setProperty("--ry", `${rotateY.toFixed(2)}deg`);
-        card.style.setProperty("--tz", isEditing ? "0px" : "4px");
-        card.style.setProperty("--mx", `${(px * 100).toFixed(1)}%`);
-        card.style.setProperty("--my", `${(py * 100).toFixed(1)}%`);
-        card.style.setProperty("--glow-opacity", "1");
-      });
-    });
-
-    card.addEventListener("pointerleave", () => {
-      if (rafId) cancelAnimationFrame(rafId);
-      resetTilt();
-    });
-
-    card.addEventListener("focusin", () => {
-      card.style.setProperty("--rx", "0deg");
-      card.style.setProperty("--ry", "0deg");
-      card.style.setProperty("--tz", "0px");
-    });
-
-    card.addEventListener("animationend", (e) => {
-      if (e.animationName === "card3DEnter") {
-        card.classList.remove("entrance-card");
-      }
-    });
-  });
-}
-
 // Event Listeners
 el.alertDismissBtn.addEventListener("click", clearAlert);
 
@@ -1444,12 +1461,9 @@ el.attachmentList.addEventListener("click", (e) => {
 });
 
 Object.entries(el.designSections).forEach(([sectionName, section]) => {
-  section.input.addEventListener("input", syncDesignPromptToChat);
-  section.style.addEventListener("change", syncDesignPromptToChat);
-
   if (!section.imageInput) return;
   section.imageButton.addEventListener("click", () => section.imageInput.click());
-  section.imageInput.addEventListener("change", (e) => {
+  section.imageInput.addEventListener("change", async (e) => {
     const selectedFiles = Array.from(e.target.files || []);
     e.target.value = "";
     if (!selectedFiles.length) return;
@@ -1460,8 +1474,14 @@ Object.entries(el.designSections).forEach(([sectionName, section]) => {
     let totalBytes = existingImages.reduce((sum, item) => sum + item.file.size, 0);
 
     for (const file of selectedFiles) {
-      if (!file.type.startsWith("image/")) {
-        errors.push(`${file.name}: select an image file.`);
+      const extension = file.name.slice(file.name.lastIndexOf(".")).toLowerCase();
+      const contentType = ATTACHMENT_TYPES[extension];
+      if (
+        !contentType ||
+        (sectionName === "footer" && contentType === "application/pdf") ||
+        (file.type && file.type !== contentType)
+      ) {
+        errors.push(`${file.name}: unsupported file type for the ${sectionName} section.`);
         continue;
       }
       if (existingImages.length + additions.length >= MAX_DESIGN_IMAGES_PER_SECTION) {
@@ -1477,13 +1497,27 @@ Object.entries(el.designSections).forEach(([sectionName, section]) => {
         continue;
       }
 
-      additions.push({ file });
+      additions.push({ file, contentType });
       totalBytes += file.size;
     }
 
-    existingImages.push(...additions);
+    try {
+      const readyImages = await Promise.all(
+        additions.map(async (asset) => ({
+          ...asset,
+          dataUrl: asset.contentType.startsWith("image/")
+            ? await fileToDataUrl(asset.file, asset.contentType)
+            : "",
+        })),
+      );
+      existingImages.push(...readyImages);
+    } catch (err) {
+      showAlert(`Could not prepare design attachments: ${err.message}`);
+      return;
+    }
+
     renderDesignImages(sectionName);
-    syncDesignPromptToChat();
+    refreshSelectedTemplatePreview();
     if (errors.length) showAlert(errors.join(" "));
     else clearAlert();
   });
@@ -1497,7 +1531,7 @@ el.bodyImageList.addEventListener("click", (e) => {
   if (!state.designImages[sectionName] || Number.isNaN(imageIndex)) return;
   state.designImages[sectionName].splice(imageIndex, 1);
   renderDesignImages(sectionName);
-  syncDesignPromptToChat();
+  refreshSelectedTemplatePreview();
 });
 
 el.footerImageList.addEventListener("click", (e) => {
@@ -1508,10 +1542,13 @@ el.footerImageList.addEventListener("click", (e) => {
   if (!state.designImages[sectionName] || Number.isNaN(imageIndex)) return;
   state.designImages[sectionName].splice(imageIndex, 1);
   renderDesignImages(sectionName);
-  syncDesignPromptToChat();
+  refreshSelectedTemplatePreview();
 });
 
 el.buildDesignPromptBtn.addEventListener("click", syncDesignPromptToChat);
+el.bodyImageAboveCheckbox.addEventListener("change", refreshSelectedTemplatePreview);
+el.bodyImageAlignment.addEventListener("change", refreshSelectedTemplatePreview);
+el.footerImageAlignment.addEventListener("change", refreshSelectedTemplatePreview);
 
 ["dragenter", "dragover"].forEach((evt) => {
   el.dropZone.addEventListener(evt, (e) => {
@@ -1698,7 +1735,6 @@ el.presetChips.forEach((chip) => {
     el.presetChips.forEach((c) => c.classList.remove("active"));
     chip.classList.add("active");
     state.designPreset = chip.dataset.preset;
-    syncDesignPromptToChat();
   });
 });
 
@@ -1709,7 +1745,6 @@ el.toggleBtns.forEach((btn) => {
   btn.addEventListener("click", async () => {
     const mode = btn.dataset.mode;
     const isMobile = mode === "mobile";
-    const changed = el.deviceFrame.dataset.mode !== mode;
 
     if (isMobile && document.fullscreenElement === el.previewCard) {
       try {
@@ -1739,11 +1774,6 @@ el.toggleBtns.forEach((btn) => {
     );
     el.viewportTag.textContent = isMobile ? "393 x 852" : "100%";
 
-    if (changed && !prefersReducedMotion.matches) {
-      el.deviceFrame.classList.remove("is-morphing");
-      void el.deviceFrame.offsetWidth;
-      el.deviceFrame.classList.add("is-morphing");
-    }
   });
 });
 
@@ -1795,7 +1825,6 @@ window.addEventListener("resize", positionToggleIndicator);
   if (document.fonts?.ready) {
     document.fonts.ready.then(positionToggleIndicator);
   }
-  init3DCardTilt();
   updatePreviewAddress();
   updateManualStats();
   checkServerHealth();
