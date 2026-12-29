@@ -1215,6 +1215,89 @@ textarea:focus,
   color: var(--text-soft);
 }
 
+.attachment-picker {
+  margin: 0 0 14px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.attachment-picker-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.attachment-picker-heading > div {
+  display: flex;
+  flex-direction: column;
+}
+
+.attachment-picker-heading .field-label {
+  margin: 0;
+}
+
+.attachment-help,
+.attachment-preview-note {
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+
+.attachment-add-btn {
+  cursor: pointer;
+}
+
+.attachment-list {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.attachment-list:empty {
+  display: none;
+}
+
+.attachment-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-soft);
+  font-size: 0.76rem;
+}
+
+.attachment-item-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.attachment-remove-btn {
+  flex-shrink: 0;
+  border: 0;
+  padding: 2px 5px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.attachment-remove-btn:hover {
+  color: var(--danger);
+}
+
+.attachment-preview-note {
+  margin: 8px 0 0;
+}
+
 /* =========================================================
    3D Interactive Drop Zone
    ========================================================= */
