@@ -296,7 +296,7 @@
           </div>
         </div>
 
-        <!-- 3. Template Design Preferences -->
+        <!-- 3. Template Design -->
         <div class="card tilt-card entrance-card" style="--stagger: 2;">
           <div class="card-glow" aria-hidden="true"></div>
           <div class="card-inner">
@@ -309,9 +309,75 @@
                     <path d="M14.2 12.8l.6 1.5 1.5.6-1.5.6-.6 1.5-.6-1.5-1.5-.6 1.5-.6.6-1.5z" opacity="0.75" />
                   </svg>
                 </span>
-                <h2>3. Design Preferences <span class="optional-tag">Optional</span></h2>
+                <h2>3. Template Design <span class="optional-tag">Optional</span></h2>
               </div>
             </div>
+
+            <div class="design-section-grid">
+              <section class="design-section" aria-labelledby="header-design-title">
+                <h3 id="header-design-title">Header</h3>
+                <label class="field-label" for="header-design-input">Content or instructions</label>
+                <textarea id="header-design-input" rows="2"
+                  placeholder="e.g., Welcome headline and brand name"></textarea>
+                <label class="field-label" for="header-design-style">Header style</label>
+                <select id="header-design-style" class="glass-select">
+                  <option value="">No preference</option>
+                  <option value="Minimal masthead">Minimal masthead</option>
+                  <option value="Bold banner">Bold banner</option>
+                  <option value="Centered logo and title">Centered logo and title</option>
+                </select>
+              </section>
+
+              <section class="design-section" aria-labelledby="body-design-title">
+                <h3 id="body-design-title">Body</h3>
+                <label class="field-label" for="body-design-input">Content or instructions</label>
+                <textarea id="body-design-input" rows="2"
+                  placeholder="e.g., Main message, key details, and call to action"></textarea>
+                <label class="field-label" for="body-design-style">Body layout</label>
+                <select id="body-design-style" class="glass-select">
+                  <option value="">No preference</option>
+                  <option value="Single-column layout">Single column</option>
+                  <option value="Feature-led layout with a prominent hero">Feature-led</option>
+                  <option value="Modular cards for separate content sections">Modular cards</option>
+                  <option value="Editorial layout with clear headings">Editorial</option>
+                </select>
+                <div class="design-image-picker">
+                  <button type="button" id="body-image-btn" class="btn btn-secondary btn-sm">
+                    Attach body images
+                  </button>
+                  <input type="file" id="body-image-input" accept="image/*" multiple hidden />
+                  <ul id="body-image-list" class="design-image-list" aria-live="polite"></ul>
+                </div>
+              </section>
+
+              <section class="design-section" aria-labelledby="footer-design-title">
+                <h3 id="footer-design-title">Footer</h3>
+                <label class="field-label" for="footer-design-input">Content or instructions</label>
+                <textarea id="footer-design-input" rows="2"
+                  placeholder="e.g., Sign-off and contact details to include"></textarea>
+                <label class="field-label" for="footer-design-style">Footer style</label>
+                <select id="footer-design-style" class="glass-select">
+                  <option value="">No preference</option>
+                  <option value="Simple sign-off">Simple sign-off</option>
+                  <option value="Compact contact information">Compact contact information</option>
+                  <option value="Subtle bordered footer">Subtle bordered footer</option>
+                </select>
+                <div class="design-image-picker">
+                  <button type="button" id="footer-image-btn" class="btn btn-secondary btn-sm">
+                    Attach footer images
+                  </button>
+                  <input type="file" id="footer-image-input" accept="image/*" multiple hidden />
+                  <ul id="footer-image-list" class="design-image-list" aria-live="polite"></ul>
+                </div>
+              </section>
+            </div>
+
+            <label class="field-label" for="design-chat-input">Design chatbox</label>
+            <textarea id="design-chat-input" rows="5"
+              placeholder="Describe the email you want, or build a prompt from the Header, Body, and Footer sections above."></textarea>
+            <button type="button" id="build-design-prompt-btn" class="btn btn-secondary btn-sm build-design-prompt-btn">
+              Build prompt from sections
+            </button>
 
             <div class="chip-group" id="preset-chips" role="group" aria-label="Design presets">
               <button type="button" class="chip"
@@ -323,10 +389,6 @@
               <button type="button" class="chip"
                 data-preset="Formal corporate announcement with a deep navy blue header, gold accent border, classic serif-style headings, and a dignified signature block">Formal</button>
             </div>
-
-            <label class="field-label" for="design-input">Custom Theme / Style Instructions</label>
-            <textarea id="design-input" rows="2"
-              placeholder="e.g., Corporate navy blue header, bold gold accent line, clean white background..."></textarea>
 
             <button type="button" id="generate-btn" class="btn btn-primary btn-full">
               <span class="spinner hidden" id="generate-spinner" aria-hidden="true"></span>
@@ -419,7 +481,7 @@
                       </div>
                     </div>
                     <p>Your generated HTML emails will appear here.</p>
-                    <span>Enter a subject and content, then click <strong>Generate 5 Templates</strong>.</span>
+                    <span>Enter email content or a design prompt, then click <strong>Generate 5 Templates</strong>.</span>
                   </div>
                   <iframe id="preview-iframe" class="preview-iframe" sandbox="allow-same-origin"
                     title="Email HTML Preview"></iframe>
