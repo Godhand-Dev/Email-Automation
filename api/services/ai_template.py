@@ -6,7 +6,7 @@ from typing import Any, Dict, List, Optional
 import cohere
 
 
-BASE_SYSTEM_PROMPT = """You are an expert HTML email developer. Create a responsive, accessible, table-based HTML email uniquely tailored to the given subject, content, and requested visual archetype.
+BASE_SYSTEM_PROMPT = """You are an expert HTML email developer. Create a responsive, accessible, table-based HTML email uniquely tailored to the given subject, content, and user-provided design instructions.
 
 Rules:
 - Match layout, palette, and hierarchy to the email type (transactional, event, alert, newsletter, promo, etc.).
@@ -18,55 +18,6 @@ Rules:
 - Keep every fact, name, date, figure, and URL exactly as given. Never invent details, links, or unsubscribe text.
 - Minimal footer using only provided info.
 - Return ONLY raw HTML from <!DOCTYPE html> to </html>. No markdown or commentary."""
-
-
-TEMPLATE_ARCHETYPES: List[Dict[str, str]] = [
-    {
-        "id": "editorial",
-        "name": "Modern Editorial",
-        "description": "Asymmetric masthead, crisp hierarchy, generous whitespace",
-        "style_prompt": (
-            "Design archetype: Modern Editorial. Use a crisp top accent rule, strong typographic hierarchy, "
-            "asymmetric header alignment, clean white canvas, subtle slate dividers, and refined whitespace."
-        ),
-    },
-    {
-        "id": "minimalist",
-        "name": "Minimalist Executive",
-        "description": "Clean monochrome card with a subtle accent bar",
-        "style_prompt": (
-            "Design archetype: Minimalist Executive. Ultra-clean light gray outer background, refined white "
-            "single-column layout, thin left or top accent bar, restrained neutral palette, understated elegance."
-        ),
-    },
-    {
-        "id": "bold",
-        "name": "Bold Vibrant",
-        "description": "High-contrast hero banner with prominent CTA",
-        "style_prompt": (
-            "Design archetype: Bold Vibrant. Use a deep rich hero header band (navy/indigo or complementary strong color), "
-            "high-contrast typography, energetic highlighted callout block, and a bold full-visibility CTA button."
-        ),
-    },
-    {
-        "id": "modular",
-        "name": "Card Grid",
-        "description": "Tinted backdrop with modular content sections",
-        "style_prompt": (
-            "Design archetype: Structured Card Grid. Soft tinted outer background with distinct rounded white "
-            "content modules separated by subtle spacing and light borders, structured rows for key details."
-        ),
-    },
-    {
-        "id": "classic",
-        "name": "Warm Classic",
-        "description": "Serif headings, warm tones, dignified sign-off",
-        "style_prompt": (
-            "Design archetype: Warm Classic. Use Georgia/serif headings paired with clean sans-serif body text, "
-            "warm ivory/cream outer backdrop, deep charcoal or burgundy/forest accent header, and a classic footer."
-        ),
-    },
-]
 
 
 def _strip_code_fences(raw_html: str) -> str:
@@ -283,12 +234,12 @@ def generate_email_templates(
     include_recipient_name: bool = False,
     count: int = 5,
 ) -> List[Dict[str, str]]:
-    """Generates up to 5 distinct HTML email templates in parallel."""
-    selected_archetypes = TEMPLATE_ARCHETYPES[: max(1, min(count, len(TEMPLATE_ARCHETYPES)))]
+    """Generates up to 5 independently designed HTML email templates in parallel."""
+    template_count = max(1, min(count, 5))
     results: Dict[int, Dict[str, str]] = {}
     errors: List[str] = []
 
-    def _worker(idx: int, archetype: Dict[str, str]) -> Dict[str, str]:
+    def _worker(idx: int) -> Dict[str, str]:
         html = generate_email_html(
             subject=subject,
             content=content,
@@ -296,20 +247,23 @@ def generate_email_templates(
             brand_colors=brand_colors,
             tone=tone,
             include_recipient_name=include_recipient_name,
-            style_variant=archetype["style_prompt"],
+            style_variant=(
+                f"Independent design variation {idx + 1} of {template_count}. "
+                "Choose the visual direction and layout independently; do not follow a predefined archetype."
+            ),
         )
         return {
             "index": idx,
-            "id": archetype["id"],
-            "name": archetype["name"],
-            "description": archetype["description"],
+            "id": f"template-{idx + 1}",
+            "name": f"Template {idx + 1}",
+            "description": "",
             "html": html,
         }
 
-    with ThreadPoolExecutor(max_workers=len(selected_archetypes)) as executor:
+    with ThreadPoolExecutor(max_workers=template_count) as executor:
         futures = {
-            executor.submit(_worker, idx, archetype): idx
-            for idx, archetype in enumerate(selected_archetypes)
+            executor.submit(_worker, idx): idx
+            for idx in range(template_count)
         }
         for future in as_completed(futures):
             try:
@@ -324,9 +278,9 @@ def generate_email_templates(
                 errors.append(str(exc))
 
     ordered = [results[i] for i in sorted(results.keys())]
-    if len(ordered) != len(selected_archetypes):
+    if len(ordered) != template_count:
         detail = errors[0] if errors else "One or more template generations failed."
         raise RuntimeError(
-            f"Could not generate all {len(selected_archetypes)} email templates: {detail}"
+            f"Could not generate all {template_count} email templates: {detail}"
         )
     return ordered
