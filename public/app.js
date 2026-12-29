@@ -22,6 +22,8 @@ const NAME_HEADER_CANDIDATES = [
 const MAX_PREVIEW_ROWS = 8;
 const MAX_ATTACHMENT_FILES = 5;
 const MAX_ATTACHMENT_BYTES = 3 * 1024 * 1024;
+const MAX_DESIGN_IMAGES_PER_SECTION = 5;
+const MAX_DESIGN_IMAGE_BYTES = 3 * 1024 * 1024;
 const ATTACHMENT_TYPES = {
   ".pdf": "application/pdf",
   ".jpg": "image/jpeg",
@@ -55,6 +57,9 @@ const state = {
   deliveredEmails: [],    // string[]
   isSending: false,
   attachments: [],
+  designImages: { body: [], footer: [] },
+  lastSectionPrompt: "",
+  designPreset: "",
 };
 
 // DOM References
@@ -92,7 +97,30 @@ const el = {
   contentInput: document.getElementById("content-input"),
   contentNameHint: document.getElementById("content-name-hint"),
   includeNameCheckbox: document.getElementById("include-name-checkbox"),
-  designInput: document.getElementById("design-input"),
+  designChatInput: document.getElementById("design-chat-input"),
+  buildDesignPromptBtn: document.getElementById("build-design-prompt-btn"),
+  bodyImageList: document.getElementById("body-image-list"),
+  footerImageList: document.getElementById("footer-image-list"),
+  designSections: {
+    header: {
+      input: document.getElementById("header-design-input"),
+      style: document.getElementById("header-design-style"),
+    },
+    body: {
+      input: document.getElementById("body-design-input"),
+      style: document.getElementById("body-design-style"),
+      imageButton: document.getElementById("body-image-btn"),
+      imageInput: document.getElementById("body-image-input"),
+      imageList: document.getElementById("body-image-list"),
+    },
+    footer: {
+      input: document.getElementById("footer-design-input"),
+      style: document.getElementById("footer-design-style"),
+      imageButton: document.getElementById("footer-image-btn"),
+      imageInput: document.getElementById("footer-image-input"),
+      imageList: document.getElementById("footer-image-list"),
+    },
+  },
   presetChips: document.querySelectorAll("#preset-chips .chip"),
   generateBtn: document.getElementById("generate-btn"),
   generateSpinner: document.getElementById("generate-spinner"),
@@ -196,6 +224,70 @@ function renderAttachments() {
         `<li class="attachment-item">
           <span class="attachment-item-name">${escapeHtml(file.name)} · ${formatFileSize(file.size)}</span>
           <button type="button" class="attachment-remove-btn" data-attachment-index="${index}"
+            aria-label="Remove ${escapeHtml(file.name)}">&times;</button>
+        </li>`,
+    )
+    .join("");
+}
+
+function buildSectionPrompt() {
+  const sections = Object.entries(el.designSections)
+    .map(([sectionName, section]) => {
+      const details = [];
+      const instructions = section.input.value.trim();
+      const style = section.style.value.trim();
+      if (instructions) details.push(`- Content or instructions: ${instructions}`);
+      if (style) details.push(`- Selected style: ${style}`);
+
+      const images = state.designImages[sectionName] || [];
+      if (images.length) {
+        const imageNames = images
+          .map(({ file }) => `${file.name} (${file.type || "image"})`)
+          .join(", ");
+        details.push(`- Attached image references: ${imageNames}`);
+      }
+
+      return details.length
+        ? `${sectionName[0].toUpperCase()}${sectionName.slice(1)}:\n${details.join("\n")}`
+        : "";
+    })
+    .filter(Boolean)
+    .join("\n\n");
+  const preset = state.designPreset
+    ? `Overall design preset:\n- ${state.designPreset}`
+    : "";
+  return [preset, sections].filter(Boolean).join("\n\n");
+}
+
+function composeDesignPrompt() {
+  const sectionPrompt = buildSectionPrompt();
+  const chatPrompt = el.designChatInput.value.trim();
+  const freeformPrompt = state.lastSectionPrompt && chatPrompt.includes(state.lastSectionPrompt)
+    ? chatPrompt.replace(state.lastSectionPrompt, "").trim()
+    : chatPrompt;
+
+  return [freeformPrompt, sectionPrompt].filter(Boolean).join("\n\n");
+}
+
+function syncDesignPromptToChat() {
+  const sectionPrompt = buildSectionPrompt();
+  const chatPrompt = el.designChatInput.value.trim();
+  const freeformPrompt = state.lastSectionPrompt && chatPrompt.includes(state.lastSectionPrompt)
+    ? chatPrompt.replace(state.lastSectionPrompt, "").trim()
+    : chatPrompt;
+  el.designChatInput.value = [freeformPrompt, sectionPrompt].filter(Boolean).join("\n\n");
+  state.lastSectionPrompt = sectionPrompt;
+}
+
+function renderDesignImages(sectionName) {
+  const section = el.designSections[sectionName];
+  section.imageList.innerHTML = state.designImages[sectionName]
+    .map(
+      ({ file }, index) => `
+        <li class="attachment-item">
+          <span class="attachment-item-name">${escapeHtml(file.name)} · ${formatFileSize(file.size)}</span>
+          <button type="button" class="attachment-remove-btn"
+            data-design-image-section="${sectionName}" data-design-image-index="${index}"
             aria-label="Remove ${escapeHtml(file.name)}">&times;</button>
         </li>`,
     )
@@ -959,22 +1051,36 @@ async function handleFileUpload(file) {
 
 async function generateTemplate() {
   clearAlert();
-  const subject = el.subjectInput.value.trim();
-  const content = el.contentInput.value.trim();
-  const designPreferences = el.designInput.value.trim();
+  const subject = el.subjectInput.value.trim() || "Email design";
+  const emailContent = el.contentInput.value.trim();
+  const bodyContent = el.designSections.body.input.value.trim();
+  const chatboxPrompt = el.designChatInput.value.trim();
+  const designPrompt = composeDesignPrompt();
+  const content = emailContent.length >= 5
+    ? emailContent
+    : bodyContent.length >= 5
+      ? bodyContent
+      : chatboxPrompt.length >= 5
+        ? chatboxPrompt
+        : designPrompt.length >= 5
+          ? designPrompt
+          : "Create an email using the design brief.";
+  const designPreferences = designPrompt;
   const includeRecipientName = Boolean(el.includeNameCheckbox?.checked);
 
-  if (!subject) {
-    showAlert("Please enter a subject line before generating templates.");
-    el.subjectInput.focus();
-    return;
-  }
-  if (content.length < 5) {
-    showAlert("Please enter your email content before generating templates.");
-    el.contentInput.focus();
+  if (
+    emailContent.length < 5 &&
+    bodyContent.length < 5 &&
+    chatboxPrompt.length < 5 &&
+    designPrompt.length < 5
+  ) {
+    showAlert("Add email content, a Body section, a design preset, or a prompt in the design chatbox.");
+    el.designChatInput.focus();
     return;
   }
 
+  el.designChatInput.value = designPrompt;
+  state.lastSectionPrompt = buildSectionPrompt();
   el.generateBtn.disabled = true;
   el.generateBtn.classList.add("is-loading");
   el.regenerateBtn.disabled = true;
@@ -1000,8 +1106,9 @@ async function generateTemplate() {
     }
 
     const list = Array.isArray(data.templates) ? data.templates : [];
-    if (!list.length) {
-      throw new Error("No templates were returned. Please try again.");
+    const uniqueDesigns = new Set(list.map((template) => template.id));
+    if (list.length !== 5 || uniqueDesigns.size !== 5) {
+      throw new Error("The generator must return five distinct templates. Please try again.");
     }
 
     state.templates = list;
@@ -1336,6 +1443,76 @@ el.attachmentList.addEventListener("click", (e) => {
   renderAttachments();
 });
 
+Object.entries(el.designSections).forEach(([sectionName, section]) => {
+  section.input.addEventListener("input", syncDesignPromptToChat);
+  section.style.addEventListener("change", syncDesignPromptToChat);
+
+  if (!section.imageInput) return;
+  section.imageButton.addEventListener("click", () => section.imageInput.click());
+  section.imageInput.addEventListener("change", (e) => {
+    const selectedFiles = Array.from(e.target.files || []);
+    e.target.value = "";
+    if (!selectedFiles.length) return;
+
+    const existingImages = state.designImages[sectionName];
+    const additions = [];
+    const errors = [];
+    let totalBytes = existingImages.reduce((sum, item) => sum + item.file.size, 0);
+
+    for (const file of selectedFiles) {
+      if (!file.type.startsWith("image/")) {
+        errors.push(`${file.name}: select an image file.`);
+        continue;
+      }
+      if (existingImages.length + additions.length >= MAX_DESIGN_IMAGES_PER_SECTION) {
+        errors.push(`${file.name}: the limit is ${MAX_DESIGN_IMAGES_PER_SECTION} images per section.`);
+        continue;
+      }
+      if (file.size === 0) {
+        errors.push(`${file.name}: the file is empty.`);
+        continue;
+      }
+      if (totalBytes + file.size > MAX_DESIGN_IMAGE_BYTES) {
+        errors.push(`${file.name}: images cannot exceed 3 MB per section.`);
+        continue;
+      }
+
+      additions.push({ file });
+      totalBytes += file.size;
+    }
+
+    existingImages.push(...additions);
+    renderDesignImages(sectionName);
+    syncDesignPromptToChat();
+    if (errors.length) showAlert(errors.join(" "));
+    else clearAlert();
+  });
+});
+
+el.bodyImageList.addEventListener("click", (e) => {
+  const removeButton = e.target.closest("[data-design-image-index]");
+  if (!removeButton) return;
+  const sectionName = removeButton.dataset.designImageSection;
+  const imageIndex = Number(removeButton.dataset.designImageIndex);
+  if (!state.designImages[sectionName] || Number.isNaN(imageIndex)) return;
+  state.designImages[sectionName].splice(imageIndex, 1);
+  renderDesignImages(sectionName);
+  syncDesignPromptToChat();
+});
+
+el.footerImageList.addEventListener("click", (e) => {
+  const removeButton = e.target.closest("[data-design-image-index]");
+  if (!removeButton) return;
+  const sectionName = removeButton.dataset.designImageSection;
+  const imageIndex = Number(removeButton.dataset.designImageIndex);
+  if (!state.designImages[sectionName] || Number.isNaN(imageIndex)) return;
+  state.designImages[sectionName].splice(imageIndex, 1);
+  renderDesignImages(sectionName);
+  syncDesignPromptToChat();
+});
+
+el.buildDesignPromptBtn.addEventListener("click", syncDesignPromptToChat);
+
 ["dragenter", "dragover"].forEach((evt) => {
   el.dropZone.addEventListener(evt, (e) => {
     e.preventDefault();
@@ -1520,7 +1697,8 @@ el.presetChips.forEach((chip) => {
   chip.addEventListener("click", () => {
     el.presetChips.forEach((c) => c.classList.remove("active"));
     chip.classList.add("active");
-    el.designInput.value = chip.dataset.preset;
+    state.designPreset = chip.dataset.preset;
+    syncDesignPromptToChat();
   });
 });
 
