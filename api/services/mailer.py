@@ -128,6 +128,7 @@ def build_email_message(
     receiver_mail: str,
     subject: str,
     html_body: str,
+    attachments: Optional[Sequence[Dict[str, Any]]] = None,
 ) -> EmailMessage:
     msg = EmailMessage()
     msg["From"] = f"{sender_name} <{sender_mail}>" if sender_name else sender_mail
@@ -135,6 +136,14 @@ def build_email_message(
     msg["Subject"] = subject
     msg.set_content(_strip_html_to_text(html_body))
     msg.add_alternative(html_body, subtype="html")
+    for attachment in attachments or []:
+        maintype, subtype = attachment["content_type"].split("/", 1)
+        msg.add_attachment(
+            attachment["content"],
+            maintype=maintype,
+            subtype=subtype,
+            filename=attachment["filename"],
+        )
     return msg
 
 
@@ -146,6 +155,7 @@ def send_batch_via_gmail_api(
     access_token: str,
     sender_name: str = "",
     include_recipient_name: bool = False,
+    attachments: Optional[Sequence[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """Sends HTML emails using the authenticated user's Google OAuth token."""
     sent: List[str] = []
@@ -170,6 +180,7 @@ def send_batch_via_gmail_api(
                 receiver_mail=email,
                 subject=subject,
                 html_body=personalized_html,
+                attachments=attachments,
             )
             raw_b64 = base64.urlsafe_b64encode(msg.as_bytes()).decode("ascii")
 
@@ -201,6 +212,7 @@ def send_batch_emails(
     sender_name: Optional[str] = None,
     smtp_server: Optional[str] = None,
     include_recipient_name: bool = False,
+    attachments: Optional[Sequence[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """Sends HTML emails via SMTP using per-request manual credentials or server defaults."""
     cfg = get_smtp_config()
@@ -254,6 +266,7 @@ def send_batch_emails(
                 receiver_mail=email,
                 subject=subject,
                 html_body=personalized_html,
+                attachments=attachments,
             )
 
             delivered = False
